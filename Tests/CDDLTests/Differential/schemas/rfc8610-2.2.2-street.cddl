@@ -1,0 +1,14 @@
+address = { delivery }
+
+delivery = (
+street: tstr, ? number: uint, city //
+po-box: uint, city //
+per-pickup: true )
+
+city = (
+name: tstr, zip-code: uint
+)
+
+delivery //= (
+lat: float, long: float, drone-type: tstr
+)

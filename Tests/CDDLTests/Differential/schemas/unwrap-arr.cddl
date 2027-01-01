@@ -1,0 +1,2 @@
+t = [~base, tstr]
+base = [int, int]

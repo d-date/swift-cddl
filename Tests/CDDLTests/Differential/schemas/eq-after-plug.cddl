@@ -1,0 +1,3 @@
+m = x
+x /= int
+x = tstr

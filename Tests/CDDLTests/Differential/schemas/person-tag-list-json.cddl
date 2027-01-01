@@ -1,0 +1,7 @@
+start = tag-list
+person = {
+  name: tstr,
+  age: uint,
+  ? tags: [* tstr],
+}
+tag-list = [+ tstr]

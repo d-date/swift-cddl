@@ -1,0 +1,2 @@
+t = &colors
+colors = (red: 1, green: 2)

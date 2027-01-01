@@ -1,0 +1,151 @@
+# swift-cddl differential manifest (design §10.3). Scripts/differential/refresh.sh rewrites the ruby and rust columns.
+# ruby: cddl 0.12.14 (Ruby 4.1.0, json 3.3.2)
+# rust: cddl 0.10.7
+# root: cddl-diff-root-c4ae2f78cd3c35e8
+# schema: one line of CDDL (its file is that line and a LF), or schemas/<file> relative to this folder.
+# rule: empty for the schema's root; otherwise refresh.sh prepends `<root> = <rule>` for the oracles.
+# instance: hex of the CBOR bytes (made once from diagnostic notation with diag2cbor), or instances/<file>.json.
+# verdicts: PASS, FAIL, SCHEMA (schema refused), REFUSED (not well-formed CBOR, ours only), CRASH and TIMEOUT (oracles only).
+# expected is the RFC's verdict. A row whose expected differs from ruby cites an RFC section or DT number in its note;
+# a row that differs from rust alone has a note. Notes starting with "limit:" hit a default limit in 0.1.
+# later.tsv: probes that need a later milestone (the note starts with it); not read by the 0.1 tests.
+id	schema	rule	instance	ruby	rust	expected	note
+j-biguint	a = biguint		instances/j-biguint.json	PASS	FAIL	PASS	0.4: RFC 8610 App. E: an integer beyond 64 bits is a bignum (§6.12)
+j-e400	a = integer		instances/j-e400.json	FAIL	FAIL	PASS	0.4: RFC 8610 App. E: 1e400 is an integral value, so integer matches (§6.12)
+j-float-e400	a = number		instances/j-float-e400.json	PASS	FAIL	FAIL	0.4: RFC 8610 App. E: 1e400 is outside int and not representable in binary64 (§6.12)
+j-int-253	a = int		instances/j-int-253.json	PASS	PASS	PASS	0.4: RFC 8610 App. E: numbers are exact (§6.12)
+j-integer	a = integer		instances/j-integer.json	PASS	FAIL	PASS	0.4: RFC 8610 App. E (§6.12)
+j-lit-253	a = 9007199254740993		instances/j-lit-253.json	PASS	PASS	PASS	0.4: RFC 8610 App. E: exact decimal comparison (§6.12)
+j-lit-253b	a = 9007199254740993		instances/j-lit-253b.json	FAIL	FAIL	FAIL	0.4: RFC 8610 App. E: exact decimal comparison (§6.12)
+j-uint-big	a = uint		instances/j-uint-big.json	FAIL	FAIL	FAIL	0.4: RFC 8610 App. D: uint is 64-bit; the bignum is tag 2 (§6.12)
+j-unsigned	a = unsigned		instances/j-unsigned.json	PASS	FAIL	PASS	0.4: RFC 8610 App. E (§6.12)
+j-b64u	x = tstr .b64u bstr		instances/j-b64u.json	PASS	FAIL	PASS	0.4: DT-43 (RFC 9741 §2.1)
+j-b64u-lit	x = tstr .b64u h'6869'		instances/j-b64u-lit.json	PASS	FAIL	PASS	0.4: DT-43 (RFC 9741 §2.1)
+j-base10	x = tstr .base10 int		instances/j-base10.json	PASS	FAIL	PASS	0.4: DT-44 (RFC 9741 §2.2)
+j-base10-lz	x = tstr .base10 int		instances/j-base10-lz.json	PASS	FAIL	FAIL	0.4: DT-44: RFC 9741 §2.2 allows no leading zero
+j-cut-caret	root = { ? "extension" ^ => uint, * tstr => tstr }		instances/j-cut-caret.json	FAIL	FAIL	FAIL	0.4: RFC 8610 §3.5.4: a cut entry locks in the key match, so the map fails
+j-cut-none	root = { ? "extension" => uint, * tstr => tstr }		instances/j-cut-none.json	FAIL	FAIL	PASS	0.4: RFC 8610 §3.5.4: without a cut a value mismatch leaves the member for later entries ('does match')
+j-hex	x = tstr .hex bstr		instances/j-hex.json	PASS	FAIL	PASS	0.4: DT-43 (RFC 9741 §2.1)
+j-join	x = tstr .join (["a", tstr, "c"])		instances/j-join.json	PASS	FAIL	PASS	0.4: DT-47 (RFC 9741 §3.1)
+j-json	schemas/j-json.cddl		instances/j-json.json	PASS	PASS	PASS	0.4: DT-46 (RFC 9741 §2.4)
+j-pick-order	m = { tstr => int, "a" => int }		instances/j-pick-order.json	FAIL	FAIL	FAIL	0.4: DT-18: members are picked in RFC 8949 §4.2.1 key order, so the verdict does not depend on wire order (RFC 8610 §3.5.3)
+j-pick-order2	m = { tstr => int, "a" => int }		instances/j-pick-order2.json	PASS	FAIL	FAIL	0.4: DT-18: members are picked in RFC 8949 §4.2.1 key order, so the verdict does not depend on wire order (RFC 8610 §3.5.3)
+j-printf	x = tstr .printf (["0x%04x", 17])		instances/j-printf.json	PASS	FAIL	PASS	0.4: DT-45 (RFC 9741 §2.3)
+j-regex-anchor	t = tstr .regexp "b"		instances/j-regex-anchor.json	FAIL	PASS	FAIL	0.4: DT-32: XSD regexps are anchored (RFC 8610 §3.8.3); needs 0.2 too
+j-twostar	m = { * tstr => int, * tstr => tstr }		instances/j-twostar.json	FAIL	FAIL	PASS	0.4: RFC 8610 §3.5.4: without a cut a value mismatch leaves the member for later entries ('does match')
+j-uint-neg	x = uint		instances/j-uint-neg.json	FAIL	PASS	FAIL	0.4: RFC 8610 App. E
+j-unwrap	schemas/map-unwrap-prior.cddl		instances/j-unwrap.json	PASS	FAIL	PASS	0.4: DT-27 (RFC 8610 §3.7)
+det-crlf-dedented	schemas/det-crlf-dedented.cddl		680d0a780d0a790d0a	FAIL	FAIL	FAIL	0.3: DT-10: CRLF in a byte string literal is LF (RFC 9682 App. A CRLF)
+det-crlf-kept	schemas/det-crlf-dedented.cddl		6c0d0a2020780d0a2020790d0a	FAIL	FAIL	FAIL	0.3: DT-10, DT-40: CRLF becomes LF and .det dedents (RFC 9165 §2.3)
+det-crlf-lf	schemas/det-crlf-dedented.cddl		650a780a790a	PASS	FAIL	PASS	0.3: DT-10: CRLF in a byte string literal is LF (RFC 9682 App. A CRLF)
+det-keep4	schemas/det-keep4.cddl		6a0a780a202020200a790a	PASS	FAIL	PASS	0.3: DT-40: a blank line loses min(indent, its spaces) (RFC 9165 §2.3 step 2)
+det-strip	schemas/det-keep4.cddl		660a780a0a790a	FAIL	PASS	FAIL	0.3: DT-40: a blank line keeps spaces beyond the indent (RFC 9165 §2.3 step 2)
+det-crlf	a = "" .det "  a\n  b\n"		64610a620a	PASS	PASS	PASS	0.3: DT-40: .det dedents (RFC 9165 §2.3)
+cat-crlf-crlf	schemas/cat-crlf-crlf.cddl		650d0a780d0a	FAIL	PASS	FAIL	0.3: DT-10: CRLF in a byte string literal is LF (RFC 9682 App. A CRLF)
+cat-crlf-lf	schemas/cat-crlf-crlf.cddl		630a780a	PASS	FAIL	PASS	0.3: DT-10: CRLF in a byte string literal is LF (RFC 9682 App. A CRLF)
+join-self	t = tstr .join [t]		6161	SCHEMA	PASS	SCHEMA	0.4: §5.8: a .join part that can span the whole target is a same-item edge, so leftRecursion (RFC 9741 §3.1)
+printf-self	t = tstr .printf ["%s", t]		6161	SCHEMA	FAIL	SCHEMA	0.4: §5.8: a %s-only format is a same-item edge, so leftRecursion (RFC 9741 §2.3)
+big-lit	m = 18446744073709551616		c249010000000000000000	PASS	SCHEMA	PASS	0.3: DT-12: literals beyond 64 bits arrive with BigInteger (hybrid rule, Q4)
+big-range	m = 0..18446744073709551616		c249010000000000000000	PASS	SCHEMA	PASS	0.3: DT-12: literals beyond 64 bits arrive with BigInteger (hybrid rule, Q4)
+b32-lower	a = tstr .b32 bstr		686d7a7877363d3d3d	FAIL	FAIL	FAIL	0.4: DT-43: .b32 is upper case without padding (RFC 9741 §2.1)
+b32-lower2	a = tstr .b32 bstr		656d7a787736	CRASH	FAIL	FAIL	0.4: DT-43: .b32 is upper case (RFC 9741 §2.1)
+b45-bad	a = tstr .b45 bstr		63474757	CRASH	FAIL	FAIL	0.4: DT-43: a triple above 65535 is refused (RFC 9285 §4)
+b64c-nopad	a = tstr .b64c bstr		635a6d38	CRASH	FAIL	FAIL	0.4: DT-43: .b64c needs padding (RFC 9741 §2.1, RFC 4648 §3.5)
+b64u-bits	a = tstr .b64u h'66'		625a68	CRASH	FAIL	FAIL	0.4: DT-43: .b64u pad bits must be zero (RFC 4648 §3.5)
+b64u-pad	a = tstr .b64u bstr		645a6d383d	FAIL	FAIL	FAIL	0.4: DT-43: .b64u has no padding (RFC 9741 §2.1)
+b64u-sloppy	a = tstr .b64u-sloppy h'66'		625a68	PASS	FAIL	PASS	0.4: DT-43: -sloppy does not check pad bits (RFC 9741 §2.1)
+base10-big	a = tstr .base10 int		743138343436373434303733373039353531363136	FAIL	FAIL	FAIL	0.4: DT-44: beyond 64 bits the value is a bignum, which int excludes (RFC 8610 App. D)
+base10-lead	a = tstr .base10 int		63303132	PASS	FAIL	FAIL	0.4: DT-44: RFC 9741 §2.2 allows no leading zero
+base10-neg0	a = tstr .base10 int		622d30	FAIL	FAIL	FAIL	0.4: DT-44: RFC 9741 §2.2 0|-?[1-9][0-9]*
+cat-nonlit	a = tstr .cat "x"		63616278	FAIL	FAIL	SCHEMA	0.3: DT-39: .cat takes constants only, otherwise unsupported (RFC 9165 §2)
+cat-nonlit2	a = tstr .cat "x"		627878	PASS	FAIL	SCHEMA	0.3: DT-39: .cat takes constants only, otherwise unsupported (RFC 9165 §2)
+cat-nonlit3	a = "a" .cat tstr		63616263	PASS	FAIL	SCHEMA	0.3: DT-39: .cat takes constants only, otherwise unsupported (RFC 9165 §2)
+dt12-bigrange	a = 0..18446744073709551616		c249010000000000000000	PASS	SCHEMA	PASS	0.3: DT-12: literals beyond 64 bits arrive with BigInteger
+feature-abandon	a = (tstr .feature "f1") / int		01	PASS	PASS	PASS	0.3: DT-42: features are reported as potentially used (RFC 9165 §4)
+hex-mixed	a = tstr .hex bstr		626142	PASS	FAIL	PASS	0.4: DT-43: .hex takes either case (RFC 9741 §2.1)
+j	a = uint		instances/j.json	FAIL	FAIL	PASS	0.4: RFC 8610 App. E: 10.0 is integral, so uint matches
+j2	a = [uint]		instances/j2.json	FAIL	PASS	FAIL	0.4: RFC 8610 App. E
+join-marker	a = tstr .join (["a", tstr, "c"])		6461626263	PASS	FAIL	PASS	0.4: DT-47 (RFC 9741 §3.1)
+join-two	a = tstr .join ([tstr, tstr])		626162	CRASH	FAIL	PASS	0.4: DT-47: the DP splits "ab" (RFC 9741 §3.1)
+json-dup	a = tstr .json {* tstr => int}		6d7b2261223a312c2261223a327d	SCHEMA	PASS	FAIL	0.4: DT-46: duplicate names fail the RFC 7493 §2.3 check (RFC 9741 §2.4)
+json-dupkey	schemas/json-dupkey.cddl		6d7b2261223a312c2261223a327d	FAIL	PASS	FAIL	0.4: DT-46: duplicate names fail the RFC 7493 §2.3 check (RFC 9741 §2.4)
+json-float	a = tstr .json int		63312e30	FAIL	PASS	FAIL	0.4: DT-46: 1.0 converts to a float (RFC 8949 §6.2)
+plus-big	a = 18446744073709551615 .plus 1		c249010000000000000000	PASS	FAIL	PASS	0.3: DT-38: the sum is a bignum literal (RFC 9165 §2.1)
+plus-float	a = 1 .plus 0.5		01	PASS	PASS	PASS	0.3: DT-38: 1.5 converts to the integer target by floor (RFC 9165 §2.1)
+plus-float2	a = 1.5 .plus 1		f94100	PASS	FAIL	PASS	0.3: DT-38 (RFC 9165 §2.1)
+plus-floor	a = 1 .plus -1.5		20	FAIL	FAIL	PASS	0.3: DT-38: floor(-0.5) is -1 (RFC 9165 §2.1)
+plus-floor-rb	a = 1 .plus -1.5		00	PASS	PASS	FAIL	0.3: DT-38: floor(-0.5) is -1 (RFC 9165 §2.1)
+printf-neg	a = tstr .printf (["%x", -1])		622d31	FAIL	FAIL	FAIL	0.4: DT-45: negative values do not match %x (RFC 9741 §2.3)
+printf-type	a = tstr .printf (["0x%04x", 0..20])		66307830303131	PASS	FAIL	PASS	0.4: DT-45 (RFC 9741 §2.3)
+regexp-anchor	a = tstr .regexp "^a$"		635e6124	FAIL	FAIL	PASS	0.2: DT-32: XSD regexps are anchored and ^ $ are characters (XSD App. F)
+regexp-anchor2	a = tstr .regexp "^a$"		6161	PASS	PASS	FAIL	0.2: DT-32: ^ and $ are characters in XSD (RFC 8610 §3.8.3)
+regexp-bad	a = tstr .regexp "a("		6161	CRASH	FAIL	SCHEMA	0.2: DT-32: a malformed regexp is invalidControl (RFC 8610 §3.8.3)
+regexp-bstr	a = bstr .regexp "a"		4161	PASS	FAIL	FAIL	0.2: DT-32: a non-text target matches nothing (RFC 8610 §3.8.3)
+regexp-sub	a = tstr .regexp "[a-z-[aeiou]]"		6161	PASS	PASS	FAIL	0.2: DT-32: XSD character class subtraction (XSD App. F)
+abnf	schemas/abnf.cddl		63313233	PASS	PASS	PASS	0.3: DT-41 (RFC 9165 §3)
+abnf-anchor	schemas/abnf-anchor.cddl		626162	FAIL	PASS	FAIL	0.3: DT-41: anchored (RFC 9165 §3)
+abnf-case	schemas/abnf-case.cddl		624142	PASS	PASS	PASS	0.3: DT-41: quoted strings are case-insensitive (RFC 5234 §2.3)
+abnf-casesens	schemas/abnf-casesens.cddl		626162	FAIL	FAIL	FAIL	0.3: DT-41: %s is case-sensitive (RFC 7405)
+abnf-elem	schemas/abnf-elem.cddl		623432	PASS	CRASH	PASS	0.3: DT-41: the start line is an alternation (RFC 9165 §3)
+abnf-fail	schemas/abnf.cddl		63313261	FAIL	PASS	FAIL	0.3: DT-41 (RFC 9165 §3)
+abnf-greedy	schemas/abnf-greedy.cddl		63616161	FAIL	FAIL	PASS	0.3: DT-41: CFG semantics, not PEG (RFC 5234 §1)
+abnf-incalt	schemas/abnf-incalt.cddl		6162	PASS	PASS	PASS	0.3: DT-41: =/ adds an alternative (RFC 5234 §3.3)
+abnf-order	schemas/abnf-order.cddl		626162	FAIL	PASS	PASS	0.3: DT-41: CFG semantics, not PEG (RFC 5234 §3.2)
+abnf-prose	schemas/abnf-prose.cddl		6178	FAIL	CRASH	SCHEMA	0.3: DT-41: prose values are unsupported (RFC 5234 §4)
+abnf-utf8	schemas/abnf-utf8.cddl		63e38182	PASS	PASS	PASS	0.3: DT-41: .abnf works on scalars (RFC 9165 §3)
+abnfb	schemas/abnfb.cddl		420102	PASS	PASS	PASS	0.3: DT-41 (RFC 9165 §3)
+abnfb-bytes	schemas/abnfb-bytes.cddl		43e38182	PASS	FAIL	PASS	0.3: DT-41: .abnfb works on bytes (RFC 9165 §3)
+b32	x = tstr .b32 bstr		644e425551	PASS	FAIL	PASS	0.4: DT-43 (RFC 9741 §2.1)
+b45	x = tstr .b45 bstr		6b2536392056443932455830	PASS	FAIL	PASS	0.4: DT-43 (RFC 9285 §4)
+b64c	x = tstr .b64c bstr		6461476b3d	PASS	FAIL	PASS	0.4: DT-43 (RFC 9741 §2.1)
+b64u	x = tstr .b64u bstr		6361476b	PASS	FAIL	PASS	0.4: DT-43 (RFC 9741 §2.1)
+b64u-lit	x = tstr .b64u h'6869'		6361476b	PASS	PASS	PASS	0.4: DT-43 (RFC 9741 §2.1)
+b64u-pad-prior	x = tstr .b64u bstr		6461476b3d	FAIL	FAIL	FAIL	0.4: DT-43: .b64u has no padding (RFC 9741 §2.1)
+b64u-sloppy-prior	x = tstr .b64u-sloppy bstr		6361476c	PASS	FAIL	PASS	0.4: DT-43: -sloppy does not check pad bits (RFC 9741 §2.1)
+base10	x = tstr .base10 int		632d3132	PASS	FAIL	PASS	0.4: DT-44 (RFC 9741 §2.2)
+base10-lz	x = tstr .base10 int		63303132	PASS	FAIL	FAIL	0.4: DT-44: RFC 9741 §2.2 allows no leading zero
+bignum-lit	t = 18446744073709551616		c249010000000000000000	PASS	SCHEMA	PASS	0.3: DT-12: literals beyond 64 bits arrive with BigInteger
+cat	x = "a" .cat "b"		626162	PASS	PASS	PASS	0.3: DT-39 (RFC 9165 §2.2)
+cat-bytes	x = h'01' .cat h'02'		420102	PASS	FAIL	PASS	0.3: DT-39 (RFC 9165 §2.2)
+det	schemas/det.cddl		626162	FAIL	FAIL	FAIL	0.3: DT-40: the result is "a\nb" (RFC 9165 §2.3)
+det2	schemas/det.cddl		63610a62	PASS	PASS	PASS	0.3: DT-40 (RFC 9165 §2.3)
+feature	x = uint / tstr .feature "foo"		6161	PASS	PASS	PASS	0.3: DT-42 (RFC 9165 §4)
+h32	x = tstr .h32 bstr		6444314b47	PASS	FAIL	PASS	0.4: DT-43 (RFC 9741 §2.1)
+hex	x = tstr .hex bstr		6430614646	PASS	FAIL	PASS	0.4: DT-43 (RFC 9741 §2.1)
+hexlc	x = tstr .hexlc bstr		6430614646	FAIL	FAIL	FAIL	0.4: DT-43: .hexlc is lower case only (RFC 9741 §2.1)
+hexuc	x = tstr .hexuc bstr		6430414646	PASS	FAIL	PASS	0.4: DT-43 (RFC 9741 §2.1)
+join	x = tstr .join (["a", tstr, "c"])		6461626263	PASS	FAIL	PASS	0.4: DT-47 (RFC 9741 §3.1)
+join2	x = tstr .join ["a", tstr, "c"]		6461626263	SCHEMA	PASS	PASS	0.4: DT-47 (RFC 9741 §3.1)
+json	x = tstr .json {a: int}		687b2261223a20317d	SCHEMA	PASS	PASS	0.4: DT-46 (RFC 9741 §2.4)
+plus	x = 3 .plus 4		07	PASS	PASS	PASS	0.3: DT-38 (RFC 9165 §2.1)
+printf	x = tstr .printf (["0x%04x", 17])		66307830303131	PASS	FAIL	PASS	0.4: DT-45 (RFC 9741 §2.3)
+printf-b	x = tstr .printf (["%b", 5])		63313031	CRASH	FAIL	PASS	0.4: DT-45: %b from C23 (RFC 9741 §2.3)
+printf2	x = tstr .printf ["0x%04x", 17]		66307830303131	SCHEMA	PASS	PASS	0.4: DT-45 (RFC 9741 §2.3)
+printf3	x = tstr .printf (["0x%04x", uint])		66307830303131	PASS	FAIL	PASS	0.4: DT-45 (RFC 9741 §2.3)
+re-S	t = tstr .regexp "\\S+"		6461c2a062	PASS	FAIL	PASS	0.2: DT-32: XSD \s is space, tab, CR, LF only
+re-anchor	t = tstr .regexp "[a-z]+"		6461626331	FAIL	PASS	FAIL	0.2: DT-32: XSD regexps are anchored (RFC 8610 §3.8.3)
+re-anchor2	t = tstr .regexp "b"		63616263	FAIL	PASS	FAIL	0.2: DT-32: XSD regexps are anchored (RFC 8610 §3.8.3)
+re-astral	t = tstr .regexp "."		64f09d9080	PASS	PASS	PASS	0.2: DT-32: . is one code point (XSD App. F)
+re-backref	t = tstr .regexp "(a)\\1"		626161	PASS	FAIL	SCHEMA	0.2: DT-32: XSD has no back-references, invalidControl
+re-brace	t = tstr .regexp "a{,3}"		626161	PASS	FAIL		0.2: DT-33: {,3} is not XSD 1.0; whether the XSD 1.1 correction admits it is open
+re-caret	t = tstr .regexp "^abc$"		655e61626324	FAIL	FAIL	PASS	0.2: DT-32: ^ and $ are characters in XSD
+re-caret2	t = tstr .regexp "^abc$"		63616263	PASS	PASS	FAIL	0.2: DT-32: ^ and $ are characters in XSD
+re-combining	t = tstr .regexp "."		6365cc81	FAIL	PASS	FAIL	0.2: DT-32: . is one code point (XSD App. F)
+re-d-unicode	t = tstr .regexp "\\d"		62d9a3	FAIL	PASS	PASS	0.2: DT-32: \d is \p{Nd} (XSD App. F)
+re-dot-lf	t = tstr .regexp "a.b"		63610a62	FAIL	FAIL	FAIL	0.2: DT-32: . excludes LF (XSD App. F)
+re-isblock	t = tstr .regexp "\\p{IsBasicLatin}+"		63616263	CRASH	FAIL	PASS	0.2: DT-33: block names from the pinned Blocks.txt
+re-lookahead	t = tstr .regexp "a(?=b)b"		626162	PASS	FAIL	SCHEMA	0.2: DT-32: XSD has no lookahead, invalidControl
+re-nai	t = tstr .regexp "[A-Za-z0-9]+@[A-Za-z0-9]+(\\.[A-Za-z0-9]+)+"		781b4e31404348353748462e345a6e7165302e64594a524e2e69676a66	PASS	PASS	PASS	0.2: RFC 8610 Figure 11
+re-nc	t = tstr .regexp "\\i\\c*"		63666f6f	FAIL	FAIL	PASS	0.2: DT-33: \i and \c from XML 5th edition (open)
+re-pL	t = tstr .regexp "\\p{L}+"		69e697a5e69cace8aa9e	PASS	FAIL	PASS	0.2: DT-32 (XSD App. F)
+re-redos	t = tstr .regexp "(a+)+b"		7830616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161	FAIL	FAIL	FAIL	0.2: DT-32: Pike VM, linear time
+re-w	t = tstr .regexp "\\w"		62c3a9	FAIL	FAIL	PASS	0.2: DT-32: XSD \w includes letters outside ASCII
+re-xsdsub	t = tstr .regexp "[a-z-[aeiou]]+"		63626364	PASS	PASS	PASS	0.2: DT-32: XSD character class subtraction
+re-xsdsub2	t = tstr .regexp "[a-z-[aeiou]]+"		63626164	PASS	PASS	FAIL	0.2: DT-32: XSD character class subtraction
+person-json-pass	schemas/person-pass.cddl		instances/person-json-pass.json	PASS	PASS	PASS	0.4: RFC 8610 App. E
+person-json-fail	schemas/person-pass.cddl		instances/person-json-fail.json	FAIL	PASS	FAIL	0.4: RFC 8610 App. E
+person-json-fail2	schemas/person-pass.cddl		instances/person-json-fail2.json	FAIL	FAIL	FAIL	0.4: RFC 8610 App. E
+person-json-fail3	schemas/person-pass.cddl		instances/person-json-fail3.json	FAIL	FAIL	FAIL	0.4: RFC 8610 App. E
+person-json-fail4	schemas/person-pass.cddl		instances/person-json-fail4.json	FAIL	FAIL	FAIL	0.4: RFC 8610 App. E
+person-tag-list-json	schemas/person-tag-list-json.cddl		instances/person-tag-list-json.json	PASS	PASS	PASS	0.4: RFC 8610 App. E
+host-lit-2^64	x = 18446744073709551616		c249010000000000000000	PASS	SCHEMA	PASS	0.3: DT-12: literals beyond 64 bits arrive with BigInteger

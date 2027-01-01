@@ -1,0 +1,2 @@
+b = bstr .cborseq s
+s = [* int]

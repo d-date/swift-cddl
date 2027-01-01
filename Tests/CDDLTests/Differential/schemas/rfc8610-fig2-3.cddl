@@ -1,0 +1,8 @@
+person = {
+  pii
+}
+pii = (
+  age: int,
+  name: tstr,
+  employer: tstr,
+)

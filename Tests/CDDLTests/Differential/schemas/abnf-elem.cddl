@@ -1,0 +1,4 @@
+x = tstr .abnf ("1*DIGIT" .cat r)
+r = '
+DIGIT = %x30-39
+'
