@@ -16,7 +16,7 @@ import Testing
     return seeds.isEmpty ? [directory] : seeds
   }()
 
-  /// Runs on a thread with the main thread's stack size, as under libFuzzer (design §10.5).
+  /// Runs on a thread with the main thread's stack size, as under libFuzzer. Under WASI it runs on the main stack, since wasip1 has no threads.
   @Test(arguments: corpus)
   func replay(_ input: URL) async throws {
     let bytes = [UInt8](try Data(contentsOf: input))
@@ -28,7 +28,11 @@ import Testing
         continuation.resume()
       }
       thread.stackSize = 8 << 20
-      thread.start()
+      #if os(WASI)
+        thread.main()
+      #else
+        thread.start()
+      #endif
     }
   }
 }
