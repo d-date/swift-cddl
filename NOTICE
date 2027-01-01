@@ -61,6 +61,8 @@ RFC 8610, Concise Data Definition Language (CDDL): A Notational Convention to Ex
   Sources/CDDL/Syntax/Lexer.swift, Sources/CDDL/Syntax/Parser.swift,
   Tests/CDDLTests/RFC8610GrammarTests.swift: single ABNF productions of Appendix B, as
     replaced by RFC 9682 Appendix A, quoted in comments
+  Tests/CDDLTests/RFC8610GrammarTests.swift: also rules of Figure 14 (Appendix D) in the
+    expectations of thePreludeParses
 
 RFC 9682, Updates to the Concise Data Definition Language (CDDL) Grammar
 

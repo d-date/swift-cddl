@@ -1,7 +1,7 @@
 # swift-cddl
 
 A pure-Swift validator for [CDDL](https://www.rfc-editor.org/rfc/rfc8610) schemas (RFC 8610, as updated by
-[RFC 9682](https://www.rfc-editor.org/rfc/rfc9682)) that checks CBOR values from
+[RFC 9682](https://www.rfc-editor.org/rfc/rfc9682)), under development, meant to check CBOR values from
 [swift-cbor](https://github.com/d-date/swift-cbor).
 
 ## Status
