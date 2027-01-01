@@ -1,0 +1,2 @@
+t = pair<int, tstr>
+pair<a, b> = [a, b]

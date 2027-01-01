@@ -1,0 +1,4 @@
+x = bstr .abnfb ("d" .cat r)
+r = '
+d = 1*%x00-7f
+'

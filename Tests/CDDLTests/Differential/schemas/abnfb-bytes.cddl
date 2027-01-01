@@ -1,0 +1,4 @@
+x = bstr .abnfb ("d" .cat r)
+r = '
+d = %xE3 %x81 %x82
+'

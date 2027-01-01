@@ -1,0 +1,5 @@
+x = tstr .abnf ("d" .cat r)
+r = '
+d = "a"
+d =/ "b"
+'

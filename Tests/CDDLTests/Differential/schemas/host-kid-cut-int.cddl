@@ -1,0 +1,2 @@
+m = { ? 4 ^ => bstr, * label => any }
+label = int / tstr

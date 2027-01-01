@@ -1,0 +1,2 @@
+x = tstr .json j
+j = {a: int}

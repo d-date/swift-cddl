@@ -1,0 +1,2 @@
+m = { ~base, c: int }
+base = { a: int }

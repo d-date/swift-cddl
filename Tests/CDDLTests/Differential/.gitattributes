@@ -1,0 +1,2 @@
+# Schemas and instances are byte-exact test data (CRLF and lone CR rows): no end-of-line conversion.
+* -text
