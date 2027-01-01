@@ -1,0 +1,157 @@
+swift-cddl
+Copyright (c) 2027 Daiki Matsudate. Licensed under the MIT License; see LICENSE.
+
+Some files, and parts of files, in this repository hold text that was not written for this
+project. That text keeps the license given for it below; the MIT License does not cover it.
+
+Sources/CDDL/Syntax/Prelude.swift and Sources/CDDL/Fuzzing/FuzzSchemas.swift belong to the CDDL
+library target. A product that ships the CDDL library in binary form must reproduce the
+RFC 8610 and RFC 9052 copyright notices below, the list of conditions and the disclaimer in its
+documentation or other materials (condition 2).
+
+
+1. IETF Code Components: Revised BSD License
+
+Code Components extracted from IETF RFCs are licensed under the Revised BSD License of section
+4.c of the IETF Trust Legal Provisions (https://trustee.ietf.org/license-info), whose text follows
+the list. RFC 8392 and RFC 8610 call it the "Simplified BSD License".
+
+RFC 8610, Concise Data Definition Language (CDDL): A Notational Convention to Express CBOR and JSON Data Structures
+
+  Copyright (c) 2019 IETF Trust and the persons identified as the document authors. All rights reserved.
+
+  Sources/CDDL/Syntax/Prelude.swift: Figure 14 (Appendix D)
+  Sources/CDDL/Fuzzing/FuzzSchemas.swift, source rfc8610-appendix-h.cddl: Appendix H, second example
+  Tests/CDDLTests/Differential/schemas/
+    rfc8610-fig1.cddl: Figure 1 (Section 2.1)
+    rfc8610-fig2-3.cddl: Figures 3 and 2 (Section 2.1)
+    rfc8610-fig4.cddl: Figure 4 (Section 2.1)
+    rfc8610-fig5-person.cddl: Figure 5 (Section 2.1)
+    rfc8610-fig6-person.cddl: Figure 6 (Section 2.1)
+    rfc8610-2.2.2-attire.cddl, rfc8610-2.2.2-street.cddl: Section 2.2.2, two examples each
+    rfc8610-2.2.2.1-byte.cddl: Section 2.2.2.1, two examples without the BAD-range lines
+    rfc8610-2.2.2.2-white.cddl: Section 2.2.2.2
+    rfc8610-2.2.3-cereal.cddl: Section 2.2.3
+    rfc8610-3.2-apartment.cddl: Section 3.2
+    rfc8610-3.4-people-1.cddl: Section 3.4
+    rfc8610-3.5.1-personal-closed.cddl: Section 3.5.1
+    rfc8610-fig7.cddl: Figure 7 (Section 3.5.1)
+    rfc8610-3.5.2-square-roots.cddl, rfc8610-3.5.2-tostring.cddl: Section 3.5.2
+    rfc8610-3.5.3-labeled.cddl, rfc8610-3.5.3-do-not-do-this.cddl: Section 3.5.3
+    host-rfc-3.5.4.cddl: Section 3.5.4, first example
+    cut-none.cddl, cut-caret.cddl, cut-colon.cddl, cut-bare.cddl: Section 3.5.4, the four
+      examples, with the rule renamed to m
+    rfc8610-3.7-without-unwrap.cddl, rfc8610-3.7-basic.cddl: Section 3.7
+    rfc8610-fig8.cddl: Figure 8 (Section 3.8.1)
+    rfc8610-fig10-906d.cddl: Figure 10 (Section 3.8.2)
+    rfc8610-3.8.5-pizza.cddl: Section 3.8.5
+    rfc8610-3.8.6-timer.cddl: Section 3.8.6
+    rfc8610-3.9-tcp.cddl: Section 3.9
+    rfc8610-fig12.cddl: Figure 12 (Section 3.9)
+    rfc8610-3.10-reboot.cddl: Section 3.10
+    rfc8610-apph-verbose.cddl, rfc8610-apph-compact.cddl: Appendix H, first and second examples
+  Tests/CDDLTests/Differential/manifest.tsv and later.tsv:
+    schema cells of rows rfc8610-fig9-*, rfc8610-2.2.2.1-bad-range1, rfc8610-2.2.2.1-bad-range2,
+      rfc8610-3.6-buuid, rfc8610-3.6-uri-* and rfc8610-3.8.6-speed-*: single lines of Figure 9
+      (Section 3.8.1) and Sections 2.2.2.1, 3.6 and 3.8.6; schema cell of row re-nai: Figure 11
+      (Section 3.8.3), rule renamed
+    instance cells of rows rfc8610-3.4-*, rfc8610-3.5.1-personal-closed, rfc8610-fig7, re-nai
+      and rfc8610-apph-*: the examples of Sections 3.4, 3.5.1 and 3.8.3 and Appendix H, encoded
+      as CBOR, as they are or changed
+  Sources/CDDL/Syntax/Lexer.swift, Sources/CDDL/Syntax/Parser.swift,
+  Tests/CDDLTests/RFC8610GrammarTests.swift: single ABNF productions of Appendix B, as
+    replaced by RFC 9682 Appendix A, quoted in comments
+
+RFC 9682, Updates to the Concise Data Definition Language (CDDL) Grammar
+
+  Copyright (c) 2024 IETF Trust and the persons identified as the document authors. All rights reserved.
+
+  Tests/CDDLTests/Differential/schemas/rfc9682-fig5.cddl: Figure 5 (Section 2.2)
+  Tests/CDDLTests/Differential/manifest.tsv, instance cells of rows rfc9682-fig5*: Figure 6
+    (Section 2.2), as it is or changed
+  Tests/CDDLTests/RFC9682LiteralTests.swift: the start rule and the six literals of Figure 5,
+    the bytes of Figure 6, and single ABNF productions of Appendix A quoted in comments
+  Sources/CDDL/Syntax/Lexer.swift, Sources/CDDL/Syntax/Parser.swift,
+  Tests/CDDLTests/RFC8610GrammarTests.swift: single ABNF productions of Appendix A quoted in
+    comments
+
+RFC 9052, CBOR Object Signing and Encryption (COSE): Structures and Process
+
+  Copyright (c) 2022 IETF Trust and the persons identified as the document authors. All rights reserved.
+
+  Tests/CDDLTests/Differential/schemas/rfc9052.cddl: the collected CDDL (Sections 1.4 to 7)
+  Tests/CDDLTests/Differential/schemas/prepend.cddl: one added line, then the collected CDDL
+  Tests/CDDLTests/Differential/schemas/rfc8392-cwt.cddl: after its own CWT rules, the collected
+    CDDL without its start rule
+  Sources/CDDL/Fuzzing/FuzzSchemas.swift, source rfc9052.cddl: the collected CDDL without its
+    start rule
+
+RFC 8392, CBOR Web Token (CWT)
+
+  Copyright (c) 2018 IETF Trust and the persons identified as the document authors. All rights reserved.
+
+  Tests/CDDLTests/Differential/manifest.tsv, instance cells of rows cose-rfc8392-*: Appendix A.1
+    to A.7
+
+RFC 9964, ML-DSA for JOSE and COSE
+
+  Copyright (c) 2026 IETF Trust and the persons identified as the document authors. All rights reserved.
+
+  Tests/CDDLTests/Differential/manifest.tsv, instance cells of rows cose-rfc9964-*: Appendix A.2
+
+The copyright notices above are granted under this license:
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+- Redistributions of source code must retain the above copyright notice, this list of conditions and the
+  following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the
+  following disclaimer in the documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the names of specific contributors, may be used
+  to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+2. cose-wg/Examples: The Unlicense
+
+The instance cells of the manifest.tsv rows cose-ecdsa-examples-*, cose-eddsa-examples-*,
+cose-hmac-examples-*, cose-x509-examples-*, cose-sign-tests-*, cose-sign1-tests-*,
+cose-mac-tests-*, cose-mac0-tests-*, cose-encrypted-tests-* and cose-enveloped-tests-* are the
+output.cbor values of https://github.com/cose-wg/Examples at commit
+53c9d634333bb4f529d78f5980fffa2667ee2c12, which are in the public domain under the Unlicense.
+No notice is required; its text is:
+
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org>
