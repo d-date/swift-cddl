@@ -79,9 +79,9 @@ private struct Parser {
     /// before the name, with its token.
     case afterArgument(name: Int32, base: Int, first: Int, wrapper: (Kind, first: Int)?)
     /// After the `type1` that starts an entry: decides whether it is a key.
-    case afterEntryStart(Occurrence?, first: Int, typeFirst: Int)
+    case afterEntryStart(OccurrenceIndicator?, first: Int, typeFirst: Int)
     /// After the value of an entry, whose key, if any, is `key`.
-    case afterEntryValue(Occurrence?, MemberKey, key: Int32, first: Int)
+    case afterEntryValue(OccurrenceIndicator?, MemberKey, key: Int32, first: Int)
     /// In a group, before an entry, `//` or the closer.
     case group(GroupFrame)
     /// After an entry of a group.
@@ -113,7 +113,7 @@ private struct Parser {
     /// A cover where a type is needed.
     case type
     /// A cover that starts an entry at token `first`.
-    case entry(Occurrence?, first: Int)
+    case entry(OccurrenceIndicator?, first: Int)
     /// A cover after `#6` at token `first`.
     case tag(HeadNumber, numberType: Int32?, first: Int)
   }
@@ -352,7 +352,7 @@ private struct Parser {
   /// `grpent`.
   private mutating func startEntry(commitsToType: Bool) throws(CDDLSchemaError) {
     let first = position
-    var occurrence: Occurrence?
+    var occurrence: OccurrenceIndicator?
     if case .integer(let min, beforeStar: true) = tokens[position].kind, case .occurrence(let star) = tokens[position + 1].kind {
       // `uint "*" [uint]`: the file comment.
       position += 1
@@ -369,7 +369,7 @@ private struct Parser {
           )
         ])
       }
-      occurrence = Occurrence(min: min, max: star.max)
+      occurrence = OccurrenceIndicator(min: min, max: star.max)
       position += 1
     } else if case .occurrence(let value) = tokens[position].kind {
       occurrence = value
@@ -390,7 +390,7 @@ private struct Parser {
   }
 
   /// After the first `type1` of an entry, in `result`: `memberkey` (case 1 of the file comment).
-  private mutating func continueEntry(_ occurrence: Occurrence?, first: Int, typeFirst: Int) throws(CDDLSchemaError) {
+  private mutating func continueEntry(_ occurrence: OccurrenceIndicator?, first: Int, typeFirst: Int) throws(CDDLSchemaError) {
     let key: MemberKey
     switch tokens[position].kind {
     case .punctuation(.caret):

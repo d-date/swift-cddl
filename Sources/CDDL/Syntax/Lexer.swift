@@ -28,7 +28,7 @@ enum TokenKind: Equatable, Sendable {
   /// An index into ``AST/strings``.
   case bytes(Int32)
   /// `occur`: `"*" [uint]`, `?` or `+`. The `uint` before a `*` is an `integer` token.
-  case occurrence(Occurrence)
+  case occurrence(OccurrenceIndicator)
   /// `#`, `#N`, `#N.n`, or `#6.` and `#7.` before a `<`, which `number` then is `.type`.
   case hash(major: UInt8?, number: HeadNumber)
   case punctuation(Punctuation)
@@ -118,13 +118,13 @@ struct Lexer {
       return .control(intern(id()))
     case UInt8(ascii: "*"):
       position += 1
-      return .occurrence(Occurrence(min: 0, max: isDigit(peek(0)) ? try uint() : nil))
+      return .occurrence(OccurrenceIndicator(min: 0, max: isDigit(peek(0)) ? try uint() : nil))
     case UInt8(ascii: "?"):
       position += 1
-      return .occurrence(Occurrence(min: 0, max: 1))
+      return .occurrence(OccurrenceIndicator(min: 0, max: 1))
     case UInt8(ascii: "+"):
       position += 1
-      return .occurrence(Occurrence(min: 1, max: nil))
+      return .occurrence(OccurrenceIndicator(min: 1, max: nil))
     case UInt8(ascii: "="):
       return punctuation(peek(1) == UInt8(ascii: ">") ? (.arrow, 2) : (.equals, 1))
     case UInt8(ascii: "/"):

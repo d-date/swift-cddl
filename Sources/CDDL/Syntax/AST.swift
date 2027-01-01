@@ -130,7 +130,7 @@ enum Kind: Hashable, Sendable {
   case sequence
   /// `grpent`, with its occurrence indicator (`nil` for none). Children: the key when there is one, then the value:
   /// a type, or a `.group` for `[occur S] "(" S group S ")"`. A `groupname` entry is a `.name` value.
-  case entry(Occurrence?, MemberKey)
+  case entry(OccurrenceIndicator?, MemberKey)
 }
 
 /// How a rule assigns its name (RFC 9682 Appendix A, `assignt` and `assigng`).
@@ -165,7 +165,7 @@ enum HeadNumber: Hashable, Sendable {
 }
 
 /// An occurrence indicator (RFC 8610 §3.2): `?` is 0…1, `+` is 1…, `*` is 0…, `n*m` is n…m.
-struct Occurrence: Hashable, Sendable {
+struct OccurrenceIndicator: Hashable, Sendable {
   var min: UInt64
   /// `nil` when there is no upper bound.
   var max: UInt64?
