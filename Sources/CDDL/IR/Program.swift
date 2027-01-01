@@ -107,7 +107,9 @@ enum TypeNode: Hashable, Sendable {
   case bytes(Int32)
   /// `#7.n` with a constant n; `false`, `true`, `null`, `undefined`.
   case simple(SimpleSet)
-  /// `#7.<t>` (RFC 9682 §3.2): the simple value's number, or a float's head argument, matches `t`.
+  /// `#7.<t>` (RFC 9682 §3.2): `t` holds one of the item's head numbers, the n for which `#7.n` matches it (design
+  /// §6.11.3): a simple value's number, and 24 as well for 32...255; 25, 26 or 27 for a float whose value that
+  /// width holds. Never a float's bits, which are its head's argument.
   case simpleHead(TypeID)
   /// `#6`, `#6.n`, `#6(t)`, `#6.<t>(c)`; `nil` content matches any.
   case tag(TagNumbers, content: TypeID?)
@@ -123,9 +125,10 @@ enum TypeNode: Hashable, Sendable {
 
 extension TypeNode {
   /// `#major` or `#major.n` (RFC 8610 §2.2.3, as RFC 9682 §3.2 updates it) as the value set of design §6.11.3, with
-  /// `n == nil` for `#major`. `major` is 0...7. `nil` where that table says `syntax`: an n above 31 for major types
-  /// 0 to 5.
+  /// `n == nil` for `#major`. `nil` where that table says `syntax`: `#8`, `#9`, and an n above 31 for major types 0
+  /// to 5.
   static func representation(major: UInt8, _ n: UInt64?) -> TypeNode? {
+    guard major <= 7 else { return nil }
     guard let n else { return .majors(1 << major) }
     switch major {
     case 0...5:
@@ -263,7 +266,7 @@ struct Control: Hashable, Sendable {
 
 /// The key of a memo entry (design §6.6): a type `.ref` node and an item, or a group `.ref` node, an array item and
 /// a position in it. Fixed-width fields rather than `node << 32 | item`, which collapses into `item` where `Int` has
-/// 32 bits.
+/// 32 bits. Type and group IDs are separate index spaces (§5.7), so type and group memos need separate tables.
 struct MemoKey: Hashable, Sendable {
   let node: Int32
   let item: Int32

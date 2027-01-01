@@ -27,8 +27,14 @@ struct Budget: Sendable {
   /// Spends `count` steps. Throws ``CDDLLimit/steps``, spending none, when fewer are left: a validation may take
   /// exactly `maxSteps`.
   mutating func charge(_ count: Int) throws(CDDLValidationError) {
+    precondition(count >= 0, "A charge is never negative")
     guard count <= Int(steps) else { throw .limitExceeded(.steps) }
     steps -= Int32(count)
+  }
+
+  /// Spends a step for each 64 of `count` bytes started, before the work on them (design §6.13).
+  mutating func charge(bytes count: Int) throws(CDDLValidationError) {
+    try charge(count / 64 + (count % 64 == 0 ? 0 : 1))
   }
 
   /// Decodes exactly one item of `bytes` under ``depth``, once `bytes.count` is spent from ``decodedBytes``: the
@@ -78,6 +84,9 @@ enum ItemKind: Hashable, Sendable {
 /// Flattening is iterative and costs one step per item, so no value is too deep for it, and IDs stay below
 /// `Int32.max` because steps do. Items are numbered in pre-order, so a parent's ID is below its children's.
 /// Nothing here calls `CBORValue`'s `==`, `hash` or `description`, which recurse.
+///
+/// Measuring a text item's UTF-8 is O(1) for a native string, as swift-cbor decodes, but may be O(length) for one the
+/// caller bridged from an `NSString` on Darwin; like the value itself, that cost is the caller's.
 struct Arena: Sendable {
   private(set) var kind: [ItemKind] = []
   /// For paths: -1 for the top-level value; for a synthetic item, the item it came from.
@@ -122,7 +131,13 @@ struct Arena: Sendable {
       switch item {
       case .unsigned(let n): kind.append(.uint(n))
       case .negative(let n): kind.append(.nint(n))
-      case .bytes: kind.append(.bytes)
+      case .bytes:
+        kind.append(.bytes)
+        // Tags 2 and 3 over a byte string are bignums (design §6.1). Set here, where a `.raw` content has been
+        // decoded, rather than at the tag, where it has not.
+        if next.slot >= 0, case .tag(let number) = kind[Int(next.parent)], number == 2 || number == 3 {
+          kind[Int(next.parent)] = .bignum(negative: number == 3)
+        }
       case .text: kind.append(.text)
       case .array(let elements):
         kind.append(.array)
@@ -139,11 +154,7 @@ struct Arena: Sendable {
           pending.append((map.entries[index].key, id, slot))
         }
       case .tagged(let number, let content):
-        if number == 2 || number == 3, case .bytes = content {
-          kind.append(.bignum(negative: number == 3))
-        } else {
-          kind.append(.tag(number))
-        }
+        kind.append(.tag(number))
         range = try reserve(1, &budget)
         pending.append((content, id, range.lowerBound))
       case .simple(let simple): kind.append(.simple(simple.rawValue))
@@ -176,7 +187,7 @@ struct Arena: Sendable {
   /// of a set bit, a head's argument (design §6.1). There is one item per value, so the memo applies to it; its
   /// parent is the item that first made it, so a mismatch is never reported on it (§6.8).
   mutating func intern(_ scalar: CBORValue, from item: ItemID, budget: inout Budget) throws(CDDLValidationError) -> ItemID {
-    guard let key = ScalarKey(scalar) else { preconditionFailure("Only scalars are interned") }
+    guard let key = try Self.key(scalar, &budget) else { preconditionFailure("Only scalars are interned") }
     if let id = interned[key] { return id }
     let id = try append(scalar, parent: item, budget: &budget)
     interned[key] = id
@@ -217,8 +228,21 @@ struct Arena: Sendable {
     return (number, links[Int(children[Int(item)].lowerBound)])
   }
 
-  /// The key of a scalar item; `nil` for an array, a map or a tag.
-  func scalarKey(_ item: ItemID) -> ScalarKey? { ScalarKey(value[Int(item)]) }
+  /// The key of a scalar item; `nil` for an array, a map or a tag. A string's key is a copy of it, which costs a step
+  /// for each 64 bytes started.
+  func scalarKey(_ item: ItemID, budget: inout Budget) throws(CDDLValidationError) -> ScalarKey? {
+    try Self.key(value[Int(item)], &budget)
+  }
+
+  /// `ScalarKey(value)`, the copy of a string paid for first (design §6.13).
+  private static func key(_ value: CBORValue, _ budget: inout Budget) throws(CDDLValidationError) -> ScalarKey? {
+    switch value {
+    case .bytes(let bytes): try budget.charge(bytes: bytes.count)
+    case .text(let text): try budget.charge(bytes: text.utf8.count)
+    default: break
+    }
+    return ScalarKey(value)
+  }
 
   /// The way from the top-level value to `item`, read from the parent links (design §6.8). An item that is not among
   /// its parent's children was decoded from it.
@@ -251,7 +275,7 @@ struct Arena: Sendable {
 
   /// Whether `item` is in the value set `node` (design §6.11): `.any`, `.never`, `.majors`, `.head`, `.integers`,
   /// `.floats`, `.text`, `.bytes` or `.simple`. The matcher handles every other case. Comparing a string with a
-  /// literal of the same length costs a step for each 64 bytes.
+  /// literal of the same length costs a step for each 64 bytes started.
   func scalarMatches(
     _ node: TypeNode,
     _ item: ItemID,
@@ -321,7 +345,7 @@ struct Arena: Sendable {
     _ budget: inout Budget
   ) throws(CDDLValidationError) -> Bool {
     guard bytes.count == literal.count else { return false }
-    try budget.charge(literal.count / 64)
+    try budget.charge(bytes: literal.count)
     return bytes.elementsEqual(literal)
   }
 }

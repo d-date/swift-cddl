@@ -1,5 +1,6 @@
-// The value sets of the IR's scalar type nodes (design §5.7, §6.11). Each keeps a canonical form, sorted and merged,
-// so that two nodes for the same set compare equal and a union of equal sets does not grow.
+// The value sets of the IR's scalar type nodes (design §5.7, §6.11). Ranges stay sorted and merged, so that a union
+// of equal sets does not grow. Nothing needs two nodes for one set to compare equal (choices are deduplicated by ID),
+// and they may not: a float set keeps the ranges its width already holds.
 
 /// The integers a type matches: integer literals and ranges (RFC 8610 §2.2.2.1, design §6.11.1). A set holds
 /// integers of major types 0 and 1 only: a bignum matches none (Q4), and no float does (§2.2.1).
@@ -28,10 +29,10 @@ struct IntegerSet: Hashable, Sendable {
     return ranges[0].lowerBound
   }
 
-  func union(_ other: IntegerSet) -> IntegerSet {
-    var set = IntegerSet()
-    set.ranges = merging(ranges, other.ranges) { $0.successor == $1 }
-    return set
+  /// The union of `sets`, in one sort of all their ranges: a choice of k literals takes O(k log k), where k
+  /// pairwise unions would take Θ(k² log k) (design §5.6, §6.13).
+  init(unionOf sets: [IntegerSet]) {
+    ranges = merging(sets.flatMap(\.ranges)) { $0.successor == $1 }
   }
 
   func contains(_ value: Int65) -> Bool { rangesContain(ranges, value) }
@@ -75,11 +76,10 @@ struct FloatSet: Hashable, Sendable {
     return ranges[0].lowerBound
   }
 
-  func union(_ other: FloatSet) -> FloatSet {
-    var set = FloatSet()
-    set.width = [width, other.width].compactMap { $0 }.max()
-    set.ranges = merging(ranges, other.ranges) { $0.nextUp == $1 }
-    return set
+  /// The union of `sets`, in one sort of all their ranges, as ``IntegerSet/init(unionOf:)``.
+  init(unionOf sets: [FloatSet]) {
+    width = sets.compactMap(\.width).max()
+    ranges = merging(sets.flatMap(\.ranges)) { $0.nextUp == $1 }
   }
 
   /// Whether the float with binary64 bit pattern `bits` is in the set.
@@ -121,14 +121,13 @@ struct SimpleSet: Hashable, Sendable {
   func contains(_ value: UInt8) -> Bool { words[Int(value >> 6)] & 1 << (value & 63) != 0 }
 }
 
-/// Two sorted, disjoint range lists as one, merging ranges that overlap or, by `adjacent(upper, lower)`, touch.
+/// `ranges` sorted and disjoint, merging ranges that overlap or, by `adjacent(upper, lower)`, touch.
 private func merging<Bound: Comparable>(
-  _ a: [ClosedRange<Bound>],
-  _ b: [ClosedRange<Bound>],
+  _ ranges: [ClosedRange<Bound>],
   adjacent: (Bound, Bound) -> Bool
 ) -> [ClosedRange<Bound>] {
   var merged: [ClosedRange<Bound>] = []
-  for range in (a + b).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+  for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
     if let last = merged.last, range.lowerBound <= last.upperBound || adjacent(last.upperBound, range.lowerBound) {
       merged[merged.count - 1] = last.lowerBound...Swift.max(last.upperBound, range.upperBound)
     } else {
