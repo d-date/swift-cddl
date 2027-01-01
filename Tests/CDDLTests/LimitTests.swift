@@ -139,6 +139,20 @@ import Testing
     #expect(full.steps - fewer.steps == 10_000 * 3 + (20_000 + 63) / 64 - (10_000 + 63) / 64)
   }
 
+  /// Design §6.13: looking a literal key up in the index of a map of more than 8 members hashes the literal, so
+  /// the lookup costs a step for each 64 of its bytes started, as comparing it with a key would.
+  @Test func literalKeyLookupsPayForTheLiteral() throws {
+    func steps(_ length: Int) throws -> Int {
+      var build = IRBuilder()
+      let literal = build.text(String(repeating: "k", count: length))
+      let root = build.map(build.sequence(build.entry(0, 1, literal, build.int()), build.entry(0, -1, build.tstr(), build.any())))
+      let run = try build.run(cborMap((0..<9).map { (.text("m\($0)"), .null) }), root)
+      #expect(run.matched)
+      return run.steps
+    }
+    #expect(try steps(6_400) - steps(1) == 100 - 1)
+  }
+
   /// `t = bstr .cbor t / int` over byte strings nested `levels` deep around 0, and the bytes that decoding every
   /// level takes.
   static func nestedPayloads(_ levels: Int) -> (IRBuilder, TypeID, CBORValue, Int) {

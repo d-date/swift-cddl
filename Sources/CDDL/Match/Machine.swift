@@ -495,7 +495,8 @@ struct Machine {
   }
 
   /// The wire position of the member whose key is `literal`: a scan in a map of up to 8 members, else the map's
-  /// index, built on first need at a step per member (design §6.4.4).
+  /// index, built on first need at a step per member, and a lookup at a step per 64 bytes of the literal (design
+  /// §6.4.4).
   private mutating func member(withKey literal: LiteralKey, _ slot: Int) throws(CDDLValidationError) -> Int32? {
     let map = maps[slot].map
     let count = maps[slot].count
@@ -513,6 +514,11 @@ struct Machine {
         if let key = try arena.scalarKey(arena.member(map, position).key, budget: &budget) { literals[key] = position }
       }
       indexes[index].literals = literals
+    }
+    // Hashing the literal reads all of it, as comparing it would (design §6.13).
+    switch literal.key {
+    case .text(let bytes), .bytes(let bytes): try budget.charge(bytes: bytes.count)
+    default: break
     }
     return indexes[index].literals![literal.key]
   }
