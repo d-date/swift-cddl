@@ -18,6 +18,20 @@ func schemaDiagnostic(_ text: String, maxNodes: Int = CDDLSchemaOptions.defaultM
   }
 }
 
+/// The compiler once it has read `text` as far as it can, and the error that stopped it, for the tests that count
+/// what reading did.
+func compiling(_ text: String, maxNodes: Int = CDDLSchemaOptions.defaultMaxNodes) throws(CDDLSchemaError) -> (Compiler, CDDLSchemaError?) {
+  var compiler = Compiler(try AST(parsing: [CDDLSource(name: "t", text: text)]), nodeLimit: CDDLSchemaOptions(maxNodes: maxNodes).nodeLimit)
+  do throws(CDDLSchemaError) {
+    try compiler.collectRules()
+    try compiler.checkNames()
+    try compiler.lowerRules()
+    return (compiler, nil)
+  } catch {
+    return (compiler, error)
+  }
+}
+
 /// The type rule `rule` of `text` rendered by ``dump(_:type:)``, or "error: code" when the text does not read.
 func dumpRule(_ text: String, _ rule: String) -> String {
   do throws(CDDLSchemaError) {

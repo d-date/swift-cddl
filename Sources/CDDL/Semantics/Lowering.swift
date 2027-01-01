@@ -21,7 +21,12 @@ struct Instance {
   var node: Int32 = -1
   /// The rule instance an argument is read in, or -1 for a rule.
   var scope: Int32 = -1
+  /// The node of the specification that first needed the instance: where a diagnostic at a node of the prelude
+  /// points (``Compiler/blame``).
+  var blame: Int32
   var kind: RuleKind?
+  /// Where its aliases end, for `~`: see ``Compiler/terminal(of:)``.
+  var terminal: Int32?
   /// The placeholders of design §5.6, -1 until first needed: the type, the group, what `~` gives (a group ID for an
   /// array or a map, a type ID for a tag) and what `&` gives.
   var typeRef: TypeID = -1
@@ -46,7 +51,7 @@ enum ConstantState {
   case known(Constant?)
 }
 
-/// A constant's values, when one value-set node holds them (design §5.6): the IR folds such a controller into it.
+/// A constant's values (design §5.6). The IR folds a controller into one value-set node when one holds them.
 enum Constant: Hashable {
   case integers(IntegerSet)
   case floats(FloatSet)
@@ -54,6 +59,35 @@ enum Constant: Hashable {
   /// Index into ``AST/strings``, which ``Program/strings`` starts with.
   case text(Int32)
   case bytes(Int32)
+  /// Values that no one value-set node holds: two different strings, or values of two kinds.
+  case mixed
+
+  /// The ranges of its set, which is what building it costs.
+  var rangeCount: Int {
+    switch self {
+    case .integers(let set): set.ranges.count
+    case .floats(let set): set.ranges.count
+    default: 0
+    }
+  }
+
+  /// One number: what the ordering controls compare with (RFC 8610 §3.8.6).
+  var isNumber: Bool {
+    switch self {
+    case .integers(let set): set.single != nil
+    case .floats(let set): set.single != nil
+    default: false
+    }
+  }
+
+  /// One value: what `.eq`, `.ne` and `.default` compare with (design §6.9).
+  var isScalar: Bool {
+    switch self {
+    case .simple(let set): set.single != nil
+    case .text, .bytes: true
+    default: isNumber
+    }
+  }
 }
 
 /// A placeholder to fill: the right side of an instance as a type, as a group, unwrapped or enumerated.
@@ -81,7 +115,8 @@ extension Compiler {
   // MARK: Rules
 
   /// Lowers every rule that takes no generic parameters, whether the root reaches it or not (design §5.5), then every
-  /// instance they need, and fills the rule tables and the root (§5.4 item 5).
+  /// instance they need, checks the generic rules that none of them instantiates, and fills the rule tables and the
+  /// root (§5.4 item 5).
   mutating func lowerRules() throws(CDDLSchemaError) {
     canonical = [Int32](repeating: -1, count: rules.count)
     for (index, rule) in rules.enumerated() {
@@ -111,6 +146,9 @@ extension Compiler {
       program.root = program.groupRules.contains(name) ? nil : name
     }
     try runJobs()
+    try checkUninstantiatedRules()
+    try runJobs()
+    try finishEnumerations()
     program.ruleNames = rules.map(\.name)
     program.spanTable = spans(of: spanNodes)
   }
@@ -122,10 +160,13 @@ extension Compiler {
       next += 1
       switch job {
       case .type(let id):
+        blame = instances[Int(id)].blame
         program.types[Int(instances[Int(id)].typeRef)] = .ref(try lowerBodies(of: id, .type))
       case .group(let id):
+        blame = instances[Int(id)].blame
         program.groups[Int(instances[Int(id)].groupRef)] = .ref(try lowerBodies(of: id, .group))
       case .unwrap(let id):
+        blame = instances[Int(id)].blame
         // `id` is where its aliases end, so its one right side is the container.
         let (node, scope) = singleBody(of: id)!
         let container = strip(node)
@@ -136,16 +177,48 @@ extension Compiler {
           program.groups[slot] = .ref(try lower(ast.children(container).first!, .group, scope: scope))
         }
       case .enumeration(let id):
-        let body: TypeID
+        blame = instances[Int(id)].blame
+        var values: [Int32] = []
         if try kind(of: id) == .group {
-          body = try lowerBodies(of: id, .enumeration)
+          for (node, scope) in bodyNodes(of: id) { try walk(node, .entryValues, scope: scope, into: &values) }
         } else {
           // The group of an array or a map that `~` unwraps inside `&(…)`.
           let (node, scope) = singleBody(of: id)!
-          body = try lower(ast.children(strip(node)).first!, .enumeration, scope: scope)
+          try walk(ast.children(strip(node)).first!, .entryValues, scope: scope, into: &values)
         }
-        program.types[Int(instances[Int(id)].enumeration)] = .ref(body)
+        entryValues[id] = values
       }
+    }
+    jobs.removeAll()
+  }
+
+  /// Fills the placeholders of `&` (RFC 8610 §2.2.2.2, DT-28) once every job has run: each is the choice of its
+  /// entries' values and of what the groups it names add. Groups that name each other in a cycle, as a group that
+  /// recurses on the right does (`g = (x: 1, ? g)`), share one choice of all their values: the least fixed point,
+  /// where a `.ref` to the placeholder being filled would be a cycle that the check for left recursion rejects.
+  private mutating func finishEnumerations() throws(CDDLSchemaError) {
+    let names = Digraph(count: instances.count) { id, edges in
+      for value in entryValues[id] ?? [] where value < 0 { edges.append(-1 - value) }
+    }
+    let (members, starts) = names.components()
+    for index in starts.indices.dropLast() {
+      let component = members[starts[index]..<starts[index + 1]].sorted()
+      guard instances[Int(component[0])].enumeration >= 0 else { continue }
+      let inside = Set(component)
+      var alternatives: [Int32] = []
+      for id in component {
+        for value in entryValues[id]! {
+          if value >= 0 {
+            alternatives.append(value)
+          } else if !inside.contains(-1 - value) {
+            alternatives.append(instances[Int(-1 - value)].enumeration)
+          }
+        }
+      }
+      let first = instances[Int(component[0])]
+      blame = first.blame
+      let body = try choice(alternatives, instanceOrigin(component[0]), at: first.node >= 0 ? first.node : rules[Int(first.rule)].first)
+      for id in component { program.types[Int(instances[Int(id)].enumeration)] = .ref(body) }
     }
   }
 
@@ -162,6 +235,61 @@ extension Compiler {
     return mode == .group ? try groupChoice(alternatives, origin, at: rule.first) : try choice(alternatives, origin, at: rule.first)
   }
 
+  /// Checks what no argument changes in the generic rules that no instance needs, as design §5.4 item 3 checks every
+  /// position and Appendix B every rule (DT-16): each largest part of the right side that mentions no parameter is
+  /// lowered, in an instance without arguments, as an instance would lower it; an argument that mentions none is an
+  /// argument instance like any other; and a control on a parameter has its name checked, and its controller when
+  /// that mentions none. What depends on a parameter waits for an instance.
+  private mutating func checkUninstantiatedRules() throws(CDDLSchemaError) {
+    for (index, rule) in rules.enumerated() where !rule.parameters.isEmpty && canonical[index] < 0 {
+      let scope = try instance(InstanceKey(rule: Int32(index)), at: rule.first)
+      let root = body(of: rule.definition!)
+      guard mentionsParameter[Int(root)] else {
+        _ = try kind(of: scope) == .group ? try groupRef(scope, at: root) : try typeRef(scope, at: root)
+        continue
+      }
+      var stack = [(node: root, mode: isGroupRule(rule.definition!) ? Mode.group : .type)]
+      while let (node, mode) = stack.popLast() {
+        let children = ast.children(node)
+        guard mentionsParameter[Int(node)] else {
+          _ = try lower(node, mode, scope: scope)
+          continue
+        }
+        switch ast.nodes[Int(node)].kind {
+        case .name:
+          for argument in children where !mentionsParameter[Int(argument)] {
+            let id = try instance(InstanceKey(rule: Int32(index), node: argument, scope: scope), at: argument)
+            _ = try kind(of: id) == .group ? try groupRef(id, at: argument) : try typeRef(id, at: argument)
+          }
+          stack += children.filter { mentionsParameter[Int($0)] }.map { ($0, .type) }
+        case .control(let name):
+          let op = try controlOperator(name, at: node)
+          if !mentionsParameter[Int(children.last!)] { try checkController(op, try constant(children.last!, scope: scope), at: node) }
+          stack += children.map { ($0, .type) }
+        case .range:
+          // A bound is a constant, never lowered as a type.
+          for bound in children where !mentionsParameter[Int(bound)] {
+            guard try constant(bound, scope: scope)?.isNumber == true else { throw rangeBounds(at: node) }
+          }
+        case .map, .array:
+          stack += children.map { ($0, .group) }
+        case .enumeration:
+          stack += children.map { ($0, .enumeration) }
+        case .entry where mode == .enumeration:
+          stack.append((children.last!, .enumeration))
+        case .entry:
+          let value = children.last!
+          stack += children.dropLast().map { ($0, .type) }
+          stack.append((value, ast.nodes[Int(value)].kind == .group ? .group : .type))
+        case .group, .sequence, .parenthesized:
+          stack += children.map { ($0, mode) }
+        default:
+          stack += children.map { ($0, .type) }
+        }
+      }
+    }
+  }
+
   // MARK: Instances (design §5.5)
 
   /// What the name `node` means in the rule instance `scope`: a parameter of its rule first, which shadows rules and
@@ -169,18 +297,17 @@ extension Compiler {
   /// rejected every other name.
   mutating func resolve(_ node: Int32, in scope: Int32) throws(CDDLSchemaError) -> Resolution {
     guard case .name(let id) = ast.nodes[Int(node)].kind else { preconditionFailure("Not a name") }
-    let name = ast.names[Int(id)]
     let owner = instances[Int(scope)]
-    let parameters = rules[Int(owner.rule)].parameters
-    if let index = parameters.firstIndex(of: name) { return .instance(owner.arguments[index]) }
+    if parameterIndex[Int(node)] >= 0 { return .instance(owner.arguments[Int(parameterIndex[Int(node)])]) }
+    let name = ast.names[Int(id)]
     guard let rule = ruleIndex[name] else { return .socket(isGroup: name.hasPrefix("$$")) }
     var key = InstanceKey(rule: rule)
     for argument in ast.children(node) {
-      // A parameter passed on is the same argument, so `tree<T> = [T, * tree<T>]` needs one instance.
-      if case .name(let name) = ast.nodes[Int(argument)].kind, ast.children(argument).isEmpty,
-        let index = parameters.firstIndex(of: ast.names[Int(name)])
-      {
-        key.arguments.append(owner.arguments[index])
+      // A parameter passed on, in parentheses or not (they only group, RFC 8610 §2.2.1), is the same argument, so
+      // `tree<T> = [T, * tree<(T)>]` needs one instance.
+      let parameter = parameterIndex[Int(strip(argument))]
+      if parameter >= 0 {
+        key.arguments.append(owner.arguments[Int(parameter)])
         continue
       }
       // An argument that mentions no parameter means the same in every instance of its rule.
@@ -190,13 +317,14 @@ extension Compiler {
     return .instance(try instance(key, at: node))
   }
 
-  /// The instance of `key`, made on first use. Each counts against ``CDDLSchemaOptions/maxNodes``, so generic rules
-  /// that make new arguments at every stage (`a<T> = [a<[T]>]`) stop there.
+  /// The instance of `key`, made on first use. Each counts against ``CDDLSchemaOptions/maxNodes``, and so does each
+  /// of its arguments, so generic rules that make new arguments at every stage (`a<T> = [a<[T]>]`) stop there.
   mutating func instance(_ key: InstanceKey, at node: Int32) throws(CDDLSchemaError) -> Int32 {
     if let id = instanceIDs[key] { return id }
-    try charge(1, at: node)
+    try charge(1 + key.arguments.count, at: node)
     let id = Int32(instances.count)
-    instances.append(Instance(rule: key.rule, arguments: key.arguments, node: key.node, scope: key.scope))
+    let blame = isPrelude(node) ? blame : node
+    instances.append(Instance(rule: key.rule, arguments: key.arguments, node: key.node, scope: key.scope, blame: blame))
     instanceIDs[key] = id
     if key.node < 0, canonical[Int(key.rule)] < 0 { canonical[Int(key.rule)] = id }
     return id
@@ -229,6 +357,7 @@ extension Compiler {
         break
       }
       chain.append(current)
+      aliasSteps += 1
       let instance = instances[Int(current)]
       let node: Int32
       let scope: Int32
@@ -259,29 +388,42 @@ extension Compiler {
     return result
   }
 
-  /// Where the aliases from `id` end, for `~` (design §5.6): the instance whose one right side is not a name, that
-  /// side without parentheses, and its scope; `nil` when they end in a socket, a rule with plugs, a group rule or a
-  /// cycle.
-  private mutating func terminal(of id: Int32) throws(CDDLSchemaError) -> (instance: Int32, node: Int32, scope: Int32)? {
+  /// Where the aliases from `id` end, for `~` (design §5.6): the instance whose one right side is not a name; -1 when
+  /// they end in a socket, a rule with plugs, a group rule or a cycle. Memoised on every instance of the chain, as
+  /// ``kind(of:)`` is, so that each alias is followed once however many uses name it (§6.13 item 4).
+  private mutating func terminal(of id: Int32) throws(CDDLSchemaError) -> Int32 {
+    var chain: [Int32] = []
     var seen: Set<Int32> = []
     var current = id
+    var result: Int32 = -1
     while seen.insert(current).inserted {
-      guard let (node, scope) = singleBody(of: current) else { return nil }
+      if let terminal = instances[Int(current)].terminal {
+        result = terminal
+        break
+      }
+      chain.append(current)
+      aliasSteps += 1
+      guard let (node, scope) = singleBody(of: current) else { break }
       let stripped = strip(node)
-      guard case .name = ast.nodes[Int(stripped)].kind else { return (current, stripped, scope) }
-      guard case .instance(let next) = try resolve(stripped, in: scope) else { return nil }
+      guard case .name = ast.nodes[Int(stripped)].kind else {
+        result = current
+        break
+      }
+      guard case .instance(let next) = try resolve(stripped, in: scope) else { break }
       current = next
     }
-    return nil
+    for id in chain { instances[Int(id)].terminal = result }
+    return result
   }
 
   /// What `~name` at `node` unwraps (RFC 8610 §3.7, DT-27): where the aliases of the name end, and whether that is an
   /// array or a map, whose group it gives, or a tag, whose content type it gives.
   private mutating func unwrapped(_ node: Int32, scope: Int32) throws(CDDLSchemaError) -> (instance: Int32, isGroup: Bool) {
-    if case .instance(let id) = try resolve(ast.children(node).first!, in: scope), let end = try terminal(of: id) {
-      switch ast.nodes[Int(end.node)].kind {
-      case .array, .map: return (end.instance, true)
-      case .tag: return (end.instance, false)
+    if case .instance(let id) = try resolve(ast.children(node).first!, in: scope) {
+      let end = try terminal(of: id)
+      switch end >= 0 ? ast.nodes[Int(strip(singleBody(of: end)!.node))].kind : nil {
+      case .array?, .map?: return (end, true)
+      case .tag?: return (end, false)
       default: break
       }
     }
@@ -323,16 +465,23 @@ extension Compiler {
     return ref
   }
 
+  /// What the group `id` adds to a choice that `&` makes in `mode`: its placeholder, or `-1 - id` in
+  /// ``Mode/entryValues``.
+  private mutating func enumerated(_ id: Int32, _ mode: Mode, at node: Int32) throws(CDDLSchemaError) -> Int32 {
+    let ref = try enumerationRef(id, at: node)
+    return mode == .entryValues ? -1 - id : ref
+  }
+
   // MARK: Constants (design §5.6)
 
   /// The values of `root`, read in `scope`, when it is a constant: literals, `#7.n` simple values, ranges,
   /// parentheses and choices of constants, through names of rules that do not reach themselves, each rule evaluated
-  /// once (so `c_i = c_{i-1} / c_{i-1}` stays linear). `nil` when it is no constant, or none that one value-set node
-  /// holds: two different strings, or values of two kinds.
+  /// once (so `c_i = c_{i-1} / c_{i-1}` stays linear). `nil` when it is no constant.
   mutating func constant(_ root: Int32, scope: Int32) throws(CDDLSchemaError) -> Constant? {
     enum Step {
       case visit(Int32, scope: Int32)
-      case union(Int)
+      /// The union of the last `count` values, for the choice or the name at `node`.
+      case union(Int, at: Int32)
       case range(Int32)
       case known(Int32)
     }
@@ -356,7 +505,7 @@ extension Compiler {
         case .parenthesized:
           steps.append(.visit(children.first!, scope: scope))
         case .typeChoice, .range:
-          steps.append(ast.nodes[Int(node)].kind == .typeChoice ? .union(children.count) : .range(node))
+          steps.append(ast.nodes[Int(node)].kind == .typeChoice ? .union(children.count, at: node) : .range(node))
           for child in children.reversed() { steps.append(.visit(child, scope: scope)) }
         case .name:
           guard case .instance(let id) = try resolve(node, in: scope), try kind(of: id) == .type else {
@@ -370,13 +519,16 @@ extension Compiler {
             instances[Int(id)].constant = .evaluating
             steps.append(.known(id))
             let bodies = bodyNodes(of: id)
-            if bodies.count > 1 { steps.append(.union(bodies.count)) }
+            if bodies.count > 1 { steps.append(.union(bodies.count, at: node)) }
             for (node, scope) in bodies.reversed() { steps.append(.visit(node, scope: scope)) }
           }
         default:
           values.append(nil)
         }
-      case .union(let count):
+      case .union(let count, let node):
+        // Each set is memoised, so rules that each add a value to the one before keep n sets of up to n values:
+        // their ranges count against maxNodes before they are built (design §6.13 item 4).
+        try charge(values.suffix(count).reduce(0) { $0 + ($1?.rangeCount ?? 0) }, at: node)
         let value = union(values.suffix(count))
         values.removeLast(count)
         values.append(value)
@@ -391,7 +543,7 @@ extension Compiler {
     return values[0]
   }
 
-  /// The right sides of a type instance and their scopes.
+  /// The right sides of an instance and their scopes: an argument's, or a rule's `=` and plugs in file order.
   private func bodyNodes(of id: Int32) -> [(Int32, Int32)] {
     let instance = instances[Int(id)]
     if instance.node >= 0 { return [(instance.node, instance.scope)] }
@@ -399,27 +551,28 @@ extension Compiler {
     return ((rule.definition.map { [$0] } ?? []) + rule.plugs).map { (body(of: $0), id) }
   }
 
+  /// `nil` when one of `values` is no constant.
   private func union(_ values: ArraySlice<Constant?>) -> Constant? {
-    guard let first = values.first, let first else { return nil }
+    guard !values.contains(where: { $0 == nil }), let first = values.first, let first else { return nil }
     switch first {
     case .integers:
       var sets: [IntegerSet] = []
       for value in values {
-        guard case .integers(let set)? = value else { return nil }
+        guard case .integers(let set)? = value else { return .mixed }
         sets.append(set)
       }
       return .integers(IntegerSet(unionOf: sets))
     case .floats:
       var sets: [FloatSet] = []
       for value in values {
-        guard case .floats(let set)? = value else { return nil }
+        guard case .floats(let set)? = value else { return .mixed }
         sets.append(set)
       }
       return .floats(FloatSet(unionOf: sets))
     case .simple:
       var union = SimpleSet()
       for value in values {
-        guard case .simple(let set)? = value else { return nil }
+        guard case .simple(let set)? = value else { return .mixed }
         union = union.union(set)
       }
       return .simple(union)
@@ -427,12 +580,14 @@ extension Compiler {
       for value in values {
         switch (first, value) {
         case (.text, .text(let other)?), (.bytes, .bytes(let other)?):
-          guard ast.strings[Int(other)] == ast.strings[Int(string)] else { return nil }
+          guard ast.strings[Int(other)] == ast.strings[Int(string)] else { return .mixed }
         default:
-          return nil
+          return .mixed
         }
       }
       return first
+    case .mixed:
+      return .mixed
     }
   }
 
@@ -447,7 +602,11 @@ extension Compiler {
     default:
       break
     }
-    throw diagnostic(.unsupported, "The bounds of a range must be two integer constants or two float constants (RFC 8610 §2.2.2.1)", at: node)
+    throw rangeBounds(at: node)
+  }
+
+  private func rangeBounds(at node: Int32) -> CDDLSchemaError {
+    diagnostic(.unsupported, "The bounds of a range must be two integer constants or two float constants (RFC 8610 §2.2.2.1)", at: node)
   }
 
   private func integer(_ literal: IntegerLiteral, at node: Int32) throws(CDDLSchemaError) -> Int65 {
@@ -476,6 +635,9 @@ extension Compiler {
     /// this mode leaves any number of results, which the `.collect` frame around it makes into one choice.
     case enumeration
     case collect
+    /// As ``enumeration``, for the placeholder of an instance's `&`: a group it names leaves `-1 - instance` rather
+    /// than that group's placeholder, for ``finishEnumerations()``.
+    case entryValues
   }
 
   private struct Frame {
@@ -492,8 +654,14 @@ extension Compiler {
   /// Lowers `root`, read in the rule instance `scope`, with an explicit stack: a node's frame starts, leaves its
   /// children's frames above it, and finishes once they have left their results.
   mutating func lower(_ root: Int32, _ mode: Mode, scope: Int32) throws(CDDLSchemaError) -> Int32 {
-    var frames = [Frame(node: root, scope: scope, mode: mode == .enumeration ? .collect : mode)]
     var results: [Int32] = []
+    try walk(root, mode == .enumeration ? .collect : mode, scope: scope, into: &results)
+    return results[0]
+  }
+
+  /// Appends what `root` in `mode` leaves to `results`: one ID, or any number in the enumeration modes.
+  private mutating func walk(_ root: Int32, _ mode: Mode, scope: Int32, into results: inout [Int32]) throws(CDDLSchemaError) {
+    var frames = [Frame(node: root, scope: scope, mode: mode)]
     while let frame = frames.popLast() {
       guard frame.finishing else {
         try start(frame, &frames, &results)
@@ -503,7 +671,6 @@ extension Compiler {
       results.removeSubrange(frame.base...)
       results.append(id)
     }
-    return results[0]
   }
 
   /// Pushes `frame` to finish after `children`, read in `mode`.
@@ -527,21 +694,21 @@ extension Compiler {
     switch frame.mode {
     case .collect:
       wait(frame, for: [node], .enumeration, &frames, results)
-    case .enumeration:
+    case .enumeration, .entryValues:
       switch ast.nodes[Int(node)].kind {
       case .group, .sequence, .parenthesized:
-        expand(children, .enumeration, scope: scope, &frames)
+        expand(children, frame.mode, scope: scope, &frames)
       case .entry:
-        expand([children.last!], .enumeration, scope: scope, &frames)
+        expand([children.last!], frame.mode, scope: scope, &frames)
       case .name:
         switch try resolve(node, in: scope) {
-        case .instance(let id): results.append(try kind(of: id) == .group ? try enumerationRef(id, at: node) : try typeRef(id, at: node))
+        case .instance(let id): results.append(try kind(of: id) == .group ? try enumerated(id, frame.mode, at: node) : try typeRef(id, at: node))
         case .socket(isGroup: true): break
         case .socket(isGroup: false): results.append(try addType(.never, origin(node, scope), at: node))
         }
       case .unwrap:
         let (id, isGroup) = try unwrapped(node, scope: scope)
-        results.append(isGroup ? try enumerationRef(id, at: node) : try unwrapRef(id, isGroup: false, at: node))
+        results.append(isGroup ? try enumerated(id, frame.mode, at: node) : try unwrapRef(id, isGroup: false, at: node))
       default:
         frames.append(Frame(node: node, scope: scope, mode: .type))
       }
@@ -680,10 +847,23 @@ extension Compiler {
     }
   }
 
-  /// A control (RFC 8610 §3.8, design §6.9). A constant controller is folded into one value-set node (design §5.6):
-  /// the ordering controls need one number there.
+  /// A control (RFC 8610 §3.8, design §6.9). A constant controller that one value-set node holds is folded into it
+  /// (design §5.6).
   private mutating func startControl(_ frame: Frame, name: Int32, _ frames: inout [Frame], _ results: [Int32]) throws(CDDLSchemaError) {
     let node = frame.node
+    let op = try controlOperator(name, at: node)
+    let (target, controller) = (ast.children(node).first!, ast.children(node).last!)
+    var frame = frame
+    let constant = try constant(controller, scope: frame.scope)
+    try checkController(op, constant, at: node)
+    if let constant, constant != .mixed {
+      frame.extra = try fold(constant, origin(controller, frame.scope), at: controller)
+    }
+    wait(frame, for: frame.extra >= 0 ? [target] : [target, controller], .type, &frames, results)
+  }
+
+  /// The operator that the control at `node` names.
+  private func controlOperator(_ name: Int32, at node: Int32) throws(CDDLSchemaError) -> Control.Operator {
     let operatorName = ast.names[Int(name)]
     guard let op = Control.Operator(rawValue: operatorName) else {
       if laterControls.contains(operatorName) {
@@ -691,21 +871,25 @@ extension Compiler {
       }
       throw diagnostic(.unknownControl, "No supported RFC defines the control .\(operatorName) (RFC 8610 §3.8)", at: node)
     }
-    let (target, controller) = (ast.children(node).first!, ast.children(node).last!)
-    var frame = frame
-    if let constant = try constant(controller, scope: frame.scope) {
-      frame.extra = try fold(constant, origin(controller, frame.scope), at: controller)
-    }
+    return op
+  }
+
+  /// The ordering controls need one number as their controller (RFC 8610 §3.8.6); `.eq`, `.ne` and `.default`
+  /// compare with one scalar when the controller is a constant, and a constant of several values is `unsupported`
+  /// (design §6.9, DT-36, DT-37).
+  private func checkController(_ op: Control.Operator, _ constant: Constant?, at node: Int32) throws(CDDLSchemaError) {
     switch op {
     case .lt, .le, .gt, .ge:
-      switch frame.extra >= 0 ? program.literal(frame.extra) : nil {
-      case .integer?, .float?: break
-      default: throw diagnostic(.invalidControl, ".\(operatorName) needs one number as its controller (RFC 8610 §3.8.6)", at: node)
+      guard constant?.isNumber == true else {
+        throw diagnostic(.invalidControl, ".\(op.rawValue) needs one number as its controller (RFC 8610 §3.8.6)", at: node)
+      }
+    case .eq, .ne, .default:
+      guard constant?.isScalar != false else {
+        throw diagnostic(.unsupported, ".\(op.rawValue) compares with one value, and this constant controller has several (design §6.9)", at: node)
       }
     default:
       break
     }
-    wait(frame, for: frame.extra >= 0 ? [target] : [target, controller], .type, &frames, results)
   }
 
   /// The group an entry's value stands for when it is not a type: a named group, an unwrapped array or map (RFC 8610
@@ -740,6 +924,7 @@ extension Compiler {
       case .simple(let set): .simple(set)
       case .text(let string): .text(string)
       case .bytes(let string): .bytes(string)
+      case .mixed: preconditionFailure("No one value-set node holds it")
       }
     return try addType(type, origin, at: node)
   }

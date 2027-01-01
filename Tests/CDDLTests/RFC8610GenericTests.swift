@@ -23,6 +23,10 @@ import Testing
     ("a = {g<h>}\ng<T> = (T)\nh = (x: int)", "a", "{\"x\" ^=> int}"),
     /// Design §5.5: a parameter passed on is the same instance, so the recursion ends.
     ("t = tree<int>\ntree<T> = [T, * tree<T>]", "t", "[(int, 0* …)]"),
+    /// §2.2.1: parentheses only group, so `(T)` passed on is the parameter itself.
+    ("t = tree<int>\ntree<T> = [T, * tree<(T)>]", "t", "[(int, 0* …)]"),
+    /// As above, through another generic rule.
+    ("t = tree<int>\ntree<T> = [T, * other<(T)>]\nother<U> = tree<U>", "t", "[(int, 0* …)]"),
     /// Design §5.5: an argument that mentions no parameter means the same in every instance.
     ("a = g<int>\ng<T> = [T, * g<uint>]", "a", "[(int, 0* [(uint, 0* …)])]"),
     /// §3.10: an argument is read where it is written, so it sees the caller's parameters.
@@ -51,7 +55,59 @@ import Testing
     #expect(program.types.count - prelude < 10)
   }
 
-  @Test func genericRulesNoOneUsesAreCheckedButNotLowered() throws {
+  static let uninstantiated: [(String, CDDLDiagnostic.Code)] = [
+    /// DT-16: a control that no RFC defines, in a rule that no one instantiates.
+    ("a = int\ng<T> = int .foo 1", .unknownControl),
+    /// DT-16: as above, on a parameter.
+    ("a = int\ng<T> = T .foo 1", .unknownControl),
+    /// DT-36: an ordering control needs a number, whatever its target.
+    ("a = int\ng<T> = T .lt \"x\"", .invalidControl),
+    /// DT-50: mixed bounds.
+    ("a = int\ng<T> = [T, 0..10.0]", .unsupported),
+    /// DT-12: a literal beyond 64 bits.
+    ("a = int\ng<T> = [T, 18446744073709551616]", .unsupported),
+    /// DT-27: `~` on a non-container.
+    ("a = int\ng<T> = [~int, T]", .kindMismatch),
+    /// Design §5.4 item 3: a controller is a type.
+    ("a = int\ng<T> = [T, int .and h]\nh = (x: int)", .kindMismatch),
+    /// DT-16: in the instance of another rule that such a rule needs.
+    ("a = int\ng<T> = [T, h<int>]\nh<U> = U .foo 1", .unknownControl),
+    /// DT-16: in an argument that mentions no parameter.
+    ("a = int\ng<T> = [h<T, int .foo 1>]\nh<U, V> = [U, V]", .unknownControl),
+    /// DT-50: a text bound, whatever the other bound is.
+    ("a = int\ng<T> = \"a\"..T", .unsupported),
+    /// Design §6.9: `.eq` compares with one value, whatever its target.
+    ("a = int\ng<T> = T .eq (1 / 2)", .unsupported),
+  ]
+
+  /// Design §5.4 item 3, DT-16: what means the same in every instance is checked without one.
+  @Test(arguments: uninstantiated)
+  func checksWhatNoArgumentChanges(source: String, code: CDDLDiagnostic.Code) {
+    #expect(schemaDiagnostic(source)?.code == code)
+  }
+
+  static let dependent = [
+    /// §3.8.6: T may be a number.
+    "a = int\ng<T> = uint .lt T",
+    /// §3.7: T may be an array.
+    "a = int\ng<T> = [~T]",
+    /// §2.2.2.2: T may be a group.
+    "a = int\ng<T> = &T",
+    /// §2.2.2.1: T may be an integer.
+    "a = int\ng<T> = 0..T",
+    /// §3.10: T may be a group, and so may an argument passed by name.
+    "a = int\ng<T> = {T, h<T, grp>}\nh<U, V> = (U, V)\ngrp = (x: int)",
+    /// §3.10: g<T> reaches itself only in an instance.
+    "a = int\ng<T> = g<T> / T",
+  ]
+
+  /// Design §5.5: what depends on an argument is checked in the instances, and there are none.
+  @Test(arguments: dependent)
+  func leavesWhatDependsOnAnArgument(source: String) {
+    #expect(schemaDiagnostic(source) == nil)
+  }
+
+  @Test func genericRulesNoOneUsesAreCheckedButNotInTheRuleTables() throws {
     let program = try readCDDL("a = int\ng<T> = [T, tstr]")
     #expect(program.genericRules == ["g"])
     #expect(program.typeRules["g"] == nil)

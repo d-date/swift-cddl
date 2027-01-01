@@ -14,7 +14,7 @@ struct Program: Sendable {
   /// Per group node: where it came from.
   var groupOrigins: [Origin] = []
   var spanTable: [CDDLSpan] = []
-  /// Per rule instance: the rule's name, for ``CDDLMismatch/rule``.
+  /// Per rule of the rule table, the prelude's included: its name, for ``CDDLMismatch/rule``.
   var ruleNames: [String] = []
   /// For lookup only, never iterated: hash seeds differ from one process to the next.
   var typeRules: [String: TypeID] = [:]
@@ -83,7 +83,7 @@ struct Program: Sendable {
 struct Origin: Hashable, Sendable {
   /// Index into ``Program/spanTable``; -1 in the prelude, which has no spans.
   var span: Int32
-  /// Index into ``Program/ruleNames``: the rule instance the node belongs to.
+  /// Index into ``Program/ruleNames``: the rule whose instance the node belongs to.
   var rule: Int32
 }
 

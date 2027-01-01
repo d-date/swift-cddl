@@ -32,6 +32,8 @@ struct Compiler {
   /// Per AST node: whether it mentions a generic parameter of its rule, so that its meaning depends on the instance
   /// (design §5.5).
   var mentionsParameter: [Bool] = []
+  /// Per AST node: the index of the parameter of its rule that it names, or -1.
+  var parameterIndex: [Int32] = []
 
   var instances: [Instance] = []
   var instanceIDs: [InstanceKey: Int32] = [:]
@@ -47,9 +49,19 @@ struct Compiler {
   var spanIndices: [Int32: Int32] = [:]
   /// Bareword keys as text strings in ``Program/strings``, by name.
   var barewords: [Int32: Int32] = [:]
+  /// Per instance with a placeholder for `&`: the values of its entries, and `-1 - instance` for each group it names
+  /// (``Mode/entryValues``). For lookup only.
+  var entryValues: [Int32: [Int32]] = [:]
+  /// Links of alias chains that ``kind(of:)`` and `terminal(of:)` have followed, for the tests: each instance's at
+  /// most once in each, which keeps reading linear in the rules (design §6.13 item 4).
+  var aliasSteps = 0
+  /// The node of the specification that lowering works for, at first its first rule: a diagnostic at a node of the
+  /// prelude, which has no span (design §5.6), points here. Only ``CDDLDiagnostic/Code/limitExceeded`` can be one.
+  var blame: Int32
 
   init(_ ast: AST, nodeLimit: Int32) {
     var merged = ast
+    blame = ast.rules.first ?? 0
     userRuleCount = ast.rules.count
     preludeSource = Int32(ast.sources.count)
     merged.append(AST.prelude)
@@ -127,22 +139,25 @@ struct Compiler {
 
   /// Checks every name of every rule, instantiated or not: it is a parameter of its rule, a rule, or a socket, which
   /// may stay undefined (RFC 8610 §3.9), and it takes as many generic arguments as that has parameters (§3.10). Also
-  /// fills ``mentionsParameter``.
+  /// fills ``mentionsParameter`` and ``parameterIndex``.
   mutating func checkNames() throws(CDDLSchemaError) {
     mentionsParameter = [Bool](repeating: false, count: ast.nodes.count)
+    parameterIndex = [Int32](repeating: -1, count: ast.nodes.count)
     for rule in ast.rules {
-      let parameters = Set(ast.children(rule).dropLast().map(parameterName))
+      // The first of two parameters with one name is the one it names.
+      let parameters = Dictionary(ast.children(rule).dropLast().map(parameterName).enumerated().map { ($1, Int32($0)) }) { first, _ in first }
       // Each node once on the way down, and, in a generic rule, once more on the way up.
       var stack = [(node: ast.children(rule).last!, up: false)]
       while let (node, up) = stack.popLast() {
         let children = ast.children(node)
         if up {
-          let isParameter = if case .name(let id) = ast.nodes[Int(node)].kind { parameters.contains(ast.names[Int(id)]) } else { false }
-          mentionsParameter[Int(node)] = isParameter || children.contains { mentionsParameter[Int($0)] }
+          mentionsParameter[Int(node)] = parameterIndex[Int(node)] >= 0 || children.contains { mentionsParameter[Int($0)] }
           continue
         }
         if case .name(let id) = ast.nodes[Int(node)].kind {
-          try checkName(ast.names[Int(id)], arguments: children.count, parameters: parameters, at: node)
+          let name = ast.names[Int(id)]
+          parameterIndex[Int(node)] = parameters[name] ?? -1
+          try checkName(name, arguments: children.count, isParameter: parameterIndex[Int(node)] >= 0, at: node)
         }
         if !parameters.isEmpty { stack.append((node, true)) }
         for child in children { stack.append((child, false)) }
@@ -150,9 +165,9 @@ struct Compiler {
     }
   }
 
-  private func checkName(_ name: String, arguments: Int, parameters: Set<String>, at node: Int32) throws(CDDLSchemaError) {
+  private func checkName(_ name: String, arguments: Int, isParameter: Bool, at node: Int32) throws(CDDLSchemaError) {
     let expected: Int
-    if parameters.contains(name) {
+    if isParameter {
       expected = 0
     } else if let index = ruleIndex[name] {
       expected = rules[Int(index)].parameters.count
@@ -165,7 +180,9 @@ struct Compiler {
     let message =
       switch (expected, arguments) {
       case (0, _): "\(name) takes no generic arguments (RFC 8610 §3.10)"
+      case (1, 0): "\(name) is generic and needs 1 argument (RFC 8610 §3.10)"
       case (_, 0): "\(name) is generic and needs \(expected) arguments (RFC 8610 §3.10)"
+      case (1, _): "\(name) takes 1 generic argument, not \(arguments) (RFC 8610 §3.10)"
       default: "\(name) takes \(expected) generic arguments, not \(arguments) (RFC 8610 §3.10)"
       }
     throw diagnostic(.genericArguments, message, at: node)
@@ -202,8 +219,10 @@ struct Compiler {
   }
 
   func diagnostic(_ code: CDDLDiagnostic.Code, _ message: String, at node: Int32) -> CDDLSchemaError {
-    diagnostic(code, message, span: ast.span(of: node))
+    diagnostic(code, message, span: ast.span(of: isPrelude(node) ? blame : node))
   }
+
+  func isPrelude(_ node: Int32) -> Bool { ast.nodes[Int(node)].source >= preludeSource }
 
   func diagnostic(_ code: CDDLDiagnostic.Code, _ message: String, span: CDDLSpan) -> CDDLSchemaError {
     CDDLSchemaError(diagnostics: [CDDLDiagnostic(code: code, message: message, span: span)])

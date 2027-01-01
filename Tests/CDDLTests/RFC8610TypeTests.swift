@@ -48,6 +48,14 @@ import Testing
     ("a = &$$g", "never"),
     /// §3.7: `~` inside `&(…)` contributes the array's values.
     ("a = &(~b, 3)\nb = [1, 2]", "((1 / 2) / 3)"),
+    /// A group that recurses on the right: `&` is the least fixed point, the values of its entries.
+    ("b = &g\na = [g]\ng = (x: 1, ? g)", "1"),
+    /// As above, through two groups.
+    ("a = &g\ng = (x: 1, ? h)\nh = (y: 2, ? g)", "(1 / 2)"),
+    /// As above, through `~` of an array.
+    ("a = &g\ng = (x: 1, ? ~b)\nb = [g]", "1"),
+    /// As above, where the cycle also names a group outside it.
+    ("a = &g\ng = (x: 1, ? h)\nh = (y: 2, ? g, k)\nk = (z: 3)", "(1 / 2 / 3)"),
 
     // MARK: Representation types (§2.2.3, design §6.11.3)
     /// `#N` without a number: the major type.
@@ -113,8 +121,8 @@ import Testing
     ("a = uint .bits (0 / 8)", "(uint .bits {0, 8})"),
     /// Design §5.6: simple values are constants.
     ("a = bool .eq true", "(bool .eq #7.21)"),
-    /// Design §5.6: two strings are no one value-set node, so the controller stays a type.
-    ("a = tstr .ne (\"x\" / \"y\")", "(tstr .ne (\"x\" / \"y\"))"),
+    /// Design §6.9 (DT-36): a controller that is no constant stays a type, for membership.
+    ("a = tstr .ne (tstr .size 1)", "(tstr .ne (tstr .size 1))"),
     /// §3.8.4: the controller of `.cbor` is any type.
     ("a = bstr .cbor [int]", "(bstr .cbor [int])"),
     /// §3.8.4: `.cborseq` takes an array as its controller.
@@ -146,6 +154,8 @@ import Testing
     ("a = {? \"x\" => int, y: int}", false),
     /// As above, with the literal named by a rule.
     ("a = {? k => int}\nk = \"x\"", false),
+    /// As above, through aliases.
+    ("a = {? k => int}\nk = j\nj = (\"x\")", false),
     /// A choice of two keys is no one value.
     ("a = {? (1 / 2) => int}", true),
     /// Through a named group and a group choice.

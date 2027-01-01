@@ -39,6 +39,37 @@ import Testing
     #expect(diagnostic.message.contains("\(maxNodes)"))
   }
 
+  /// Design §6.13 item 4: an instance holds its arguments, so they count against `maxNodes`, and a generic rule with
+  /// many parameters that makes a new instance at each stage stops with no more arguments held than the limit.
+  @Test func countsTheArgumentsOfEachInstance() throws {
+    let parameters = (0..<50).map { "T\($0)" }
+    let text =
+      "a = g<\(Array(repeating: "int", count: 50).joined(separator: ", "))>\n"
+      + "g<\(parameters.joined(separator: ", "))> = [g<[T0], \(parameters.dropFirst().joined(separator: ", "))>]"
+    let (compiler, error) = try compiling(text, maxNodes: 20_000)
+    #expect(error?.diagnostics.first?.code == .limitExceeded)
+    #expect(compiler.instances.reduce(0) { $0 + $1.arguments.count } <= 20_000)
+  }
+
+  /// Design §6.13 item 4: rules that each add a value to the constant before them keep n sets of up to n values,
+  /// which count against `maxNodes` as they are built, though the IR has a few nodes per rule.
+  @Test func stopsConstantsThatGrowWithEachRule() {
+    var text = "a = uint .bits c500\nc0 = 0\n"
+    for i in 1...500 { text += "c\(i) = c\(i - 1) / \(2 * i)\n" }
+    #expect(schemaDiagnostic(text, maxNodes: 50_000)?.code == .limitExceeded)
+    #expect(schemaDiagnostic(text, maxNodes: 1_000_000) == nil)
+  }
+
+  /// Design §5.6, §6.13 item 4: `~` follows each alias once, however many uses name the chain.
+  @Test func unwrapFollowsEachAliasOnce() throws {
+    var text = "a = [" + (0..<200).map { "~a\($0)" }.joined(separator: ", ") + "]\n"
+    for i in 0..<200 { text += "a\(i) = a\(i + 1)\n" }
+    text += "a200 = [int]\n"
+    let (compiler, error) = try compiling(text)
+    #expect(error == nil)
+    #expect(compiler.aliasSteps <= 2 * compiler.instances.count)
+  }
+
   static let leftRecursive = [
     /// Appendix A: a type choice that starts with itself.
     "t = t / int",
@@ -52,6 +83,13 @@ import Testing
     "g = (? x: int, ? g)",
     /// RFC 8610 §3.7: `~` puts the array's own group at its start.
     "a = [~a, int]",
+    /// Design §5.8 before §6.9: an alias cycle, though `.size` on a uint would also want c to be a constant.
+    "a = uint .size c\nc = c",
+    /// RFC 8610 §2.2.2.2: `&g` is the type of g's one entry, so t is t.
+    "t = &g\ng = (x: t)",
+    /// RFC 8610 §2.2.2.2: the value of y is the choice `&g` itself, so `&g` is `1 / &g`, where a group that g names
+    /// would add its values (design §5.8 item 2).
+    "a = &g\ng = (x: 1, y: &g)",
   ]
 
   @Test(arguments: leftRecursive)

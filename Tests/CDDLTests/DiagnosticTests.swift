@@ -78,6 +78,14 @@ import Testing
     ("a = tstr .regexp \"a\"", .unsupported, 4..<20, 1, 5),
     /// Design §6.9: `.size` on a uint counts with a set of integers.
     ("a = uint .size uint", .unsupported, 4..<19, 1, 5),
+    /// As above, with a uint among the target's choices, through aliases.
+    ("a = t .size tstr\nt = tstr / u\nu = uint", .unsupported, 4..<16, 1, 5),
+    /// Design §6.9 (DT-36): `.eq` compares with one scalar, and a choice of two is a constant that is none.
+    ("a = int .eq (1 / 2)", .unsupported, 4..<19, 1, 5),
+    /// As above, for `.ne`.
+    ("a = tstr .ne (\"x\" / \"y\")", .unsupported, 4..<24, 1, 5),
+    /// As above, for `.default` (DT-37).
+    ("a = {? x: int .default (1 / 2)}", .unsupported, 10..<30, 1, 11),
   ]
 
   @Test(arguments: diagnostics)
@@ -85,6 +93,20 @@ import Testing
     let diagnostic = try #require(schemaDiagnostic(source))
     #expect(diagnostic.code == code, "\(diagnostic.message)")
     #expect(diagnostic.span == CDDLSpan(source: "t", utf8Offsets: offsets, line: line, column: column), "\(diagnostic.message)")
+  }
+
+  /// Design §5.6: the prelude has no spans, so a limit reached while lowering it points into the specification.
+  @Test(arguments: [5, 10, 20, 50, 80, 90, 95])
+  func limitsPointIntoTheSpecification(maxNodes: Int) throws {
+    let diagnostic = try #require(schemaDiagnostic("a = [int, tstr]", maxNodes: maxNodes))
+    #expect(diagnostic.code == .limitExceeded)
+    #expect(diagnostic.span?.source == "t")
+  }
+
+  /// RFC 8610 §3.10: one argument is one.
+  @Test func countsOneArgumentInTheSingular() throws {
+    #expect(try #require(schemaDiagnostic("a = g<int, int>\ng<T> = [T]")).message.hasPrefix("g takes 1 generic argument, not 2"))
+    #expect(try #require(schemaDiagnostic("a = g\ng<T> = [T]")).message.hasPrefix("g is generic and needs 1 argument "))
   }
 
   /// Design §5.6: `maxNodes` is checked before the first node; the span is the rule being lowered.

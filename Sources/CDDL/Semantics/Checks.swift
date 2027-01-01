@@ -2,10 +2,10 @@
 
 extension Program {
   /// Rejects what the matcher could not stop on or cannot evaluate, then marks the maps whose members need key order:
-  /// `.size` on a uint with a controller that is no integer constant (design §6.9), type left recursion, group left
-  /// recursion, and ``keyOrderNeeded`` (§6.4.3).
+  /// type left recursion, group left recursion, `.size` on a uint with a controller that is no integer constant
+  /// (design §6.9), and ``keyOrderNeeded`` (§6.4.3). Left recursion comes first, so the later passes meet no cycle of
+  /// `.ref`s.
   mutating func check() throws(CDDLSchemaError) {
-    try checkSizeControllers()
     let sameItem = Digraph(count: types.count) { type, edges in
       switch types[Int(type)] {
       case .choice(let range): edges += list(range)
@@ -47,17 +47,40 @@ extension Program {
     }
     if let cycle = leftReach.firstCycle() { throw leftRecursion(cycle, groupOrigins) }
 
-    markKeyOrder(parents)
+    let ends = refEnds()
+    try checkSizeControllers(ends)
+    markKeyOrder(parents, ends)
+  }
+
+  /// Per type node: the node its `.ref`s lead to, each `.ref` followed once. There is no cycle of them to follow
+  /// once the check for left recursion has passed.
+  private func refEnds() -> [TypeID] {
+    var ends = [TypeID](repeating: -1, count: types.count)
+    var path: [TypeID] = []
+    for start in types.indices where ends[start] < 0 {
+      var current = TypeID(start)
+      while ends[Int(current)] < 0, case .ref(let body) = types[Int(current)] {
+        path.append(current)
+        current = body
+      }
+      let end = ends[Int(current)] < 0 ? current : ends[Int(current)]
+      ends[Int(current)] = end
+      for type in path { ends[Int(type)] = end }
+      path.removeAll(keepingCapacity: true)
+    }
+    return ends
   }
 
   /// `uint .size N` needs N to be constant (design §6.9): a controller that is no integer set fails a target that may
   /// be a uint.
-  private func checkSizeControllers() throws(CDDLSchemaError) {
+  private func checkSizeControllers(_ ends: [TypeID]) throws(CDDLSchemaError) {
+    var unsigned: [Bool]?
     for (type, node) in types.enumerated() {
       guard case .control(let index) = node, controls[Int(index)].op == .size else { continue }
       let control = controls[Int(index)]
-      if case .integers = resolved(control.controller) { continue }
-      guard mayMatchUnsigned(control.target) else { continue }
+      if case .integers = types[Int(ends[Int(control.controller)])] { continue }
+      if unsigned == nil { unsigned = mayMatchUnsigned() }
+      guard unsigned![Int(control.target)] else { continue }
       throw CDDLSchemaError(diagnostics: [
         CDDLDiagnostic(
           code: .unsupported,
@@ -68,23 +91,36 @@ extension Program {
     }
   }
 
-  /// Whether some uint may match `root`.
-  private func mayMatchUnsigned(_ root: TypeID) -> Bool {
-    var seen: Set<TypeID> = []
-    var stack = [root]
-    while let type = stack.popLast() {
-      guard seen.insert(type).inserted else { continue }
+  /// Per type node: whether some uint may match it, through choices, `.ref`s and the targets of controls. One pass
+  /// for every `.size`, rather than a walk for each.
+  private func mayMatchUnsigned() -> [Bool] {
+    let parents = Digraph(count: types.count) { type, edges in
       switch types[Int(type)] {
-      case .any, .head(major: 0, _): return true
-      case .majors(let majors) where majors & 1 != 0: return true
-      case .integers(let set) where set.ranges.contains(where: { !$0.upperBound.negative }): return true
-      case .choice(let range): stack += list(range)
-      case .ref(let body): stack.append(body)
-      case .control(let index): stack.append(controls[Int(index)].target)
+      case .choice(let range): edges += list(range)
+      case .ref(let body): edges.append(body)
+      case .control(let index): edges.append(controls[Int(index)].target)
       default: break
       }
+    }.reversed()
+    var unsigned = [Bool](repeating: false, count: types.count)
+    var queue: [TypeID] = []
+    for (type, node) in types.enumerated() {
+      switch node {
+      case .any, .head(major: 0, _): break
+      case .majors(let majors) where majors & 1 != 0: break
+      case .integers(let set) where set.ranges.contains(where: { !$0.upperBound.negative }): break
+      default: continue
+      }
+      unsigned[type] = true
+      queue.append(TypeID(type))
     }
-    return false
+    while let type = queue.popLast() {
+      for parent in parents.successors(type) where !unsigned[Int(parent)] {
+        unsigned[Int(parent)] = true
+        queue.append(parent)
+      }
+    }
+    return unsigned
   }
 
   /// §5.8 item 1, to a fixpoint: an entry with `min == 0`, a sequence of nullable groups, a choice with a nullable
@@ -119,11 +155,11 @@ extension Program {
 
   /// §6.4.3: a map needs key order when its group reaches, without entering another map, an entry whose key type is
   /// not one value and whose upper bound is finite.
-  private mutating func markKeyOrder(_ parents: Digraph) {
+  private mutating func markKeyOrder(_ parents: Digraph, _ ends: [TypeID]) {
     var reaches = [Bool](repeating: false, count: groups.count)
     var queue: [Int32] = []
     for (group, node) in groups.enumerated() {
-      guard case .entry(let key?, _, _, _, let max) = node, max != -1, literal(key) == nil else { continue }
+      guard case .entry(let key?, _, _, _, let max) = node, max != -1, literal(ends[Int(key)]) == nil else { continue }
       reaches[group] = true
       queue.append(Int32(group))
     }
@@ -199,13 +235,26 @@ struct Digraph {
   }
 
   /// The nodes of the first strongly connected component found that holds a cycle: more than one node, or one with an
-  /// edge to itself. Tarjan's algorithm, with an explicit stack of calls.
+  /// edge to itself.
   func firstCycle() -> [Int32]? {
+    let (members, starts) = components()
+    for index in starts.indices.dropLast() {
+      let component = Array(members[starts[index]..<starts[index + 1]])
+      if component.count > 1 || successors(component[0]).contains(component[0]) { return component }
+    }
+    return nil
+  }
+
+  /// The strongly connected components, each after those it reaches: component i is
+  /// `members[starts[i]..<starts[i + 1]]`. Tarjan's algorithm, with an explicit stack of calls.
+  func components() -> (members: [Int32], starts: [Int]) {
     let count = starts.count - 1
     var index = [Int32](repeating: -1, count: count)
     var low = [Int32](repeating: 0, count: count)
     var onStack = [Bool](repeating: false, count: count)
     var stack: [Int32] = []
+    var members: [Int32] = []
+    var componentStarts = [0]
     // The node of each call, and the next of its edges to follow.
     var calls: [(node: Int32, edge: Int32)] = []
     var next: Int32 = 0
@@ -234,15 +283,14 @@ struct Digraph {
         calls.removeLast()
         if let parent = calls.last?.node { low[Int(parent)] = min(low[Int(parent)], low[Int(node)]) }
         guard low[Int(node)] == index[Int(node)] else { continue }
-        var component: [Int32] = []
         repeat {
           let member = stack.removeLast()
           onStack[Int(member)] = false
-          component.append(member)
-        } while component.last != node
-        if component.count > 1 || successors(node).contains(node) { return component }
+          members.append(member)
+        } while members.last != node
+        componentStarts.append(members.count)
       }
     }
-    return nil
+    return (members, componentStarts)
   }
 }
