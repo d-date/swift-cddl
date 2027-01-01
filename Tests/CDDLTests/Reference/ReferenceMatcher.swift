@@ -7,8 +7,8 @@ import Foundation
 /// §3.5 and Appendix C read, as the oracle for small inputs (§10.2). It recurses, so it lives in tests only.
 ///
 /// Members are always picked in RFC 8949 §4.2.1 key order, whatever ``Program/keyOrderNeeded`` says. The flag only
-/// lets the machine keep wire order where the order cannot change the verdict (§6.4.3); comparing the machine with
-/// this matcher is what checks that claim.
+/// lets the machine keep wire order where the order cannot change the verdict (§6.4.3); comparing the machine, with
+/// the flag as the static checks (§5.8) set it, with this matcher is what checks that claim.
 ///
 /// Steps are unlimited by default: the reference answers with a verdict or the error a payload raises
 /// (`.limitExceeded(.depth)` or `.limitExceeded(.decodedBytes)`), never `.limitExceeded(.steps)` in practice.
@@ -152,7 +152,8 @@ struct ReferenceMatcher {
       return .ok
     case .choice(let list):
       let mark = m.mark
-      var allCut = true
+      // An empty choice, an undefined `$$x`, fails plainly (RFC 8610 §3.9), not vacuously by cut.
+      var allCut = !list.isEmpty
       for h in ir.list(list) {
         let r = try mapMatch(h, &m)
         if r == .ok { return .ok }  // the first success locks in (App. A)

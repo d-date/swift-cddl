@@ -60,11 +60,9 @@ extension Program {
   mutating func typeChoice(_ alternatives: [TypeID]) -> TypeID { type(.choice(addList(alternatives))) }
   mutating func array(_ g: GroupID) -> TypeID { type(.array(g)) }
 
-  /// `{ g }`, its members picked in key order (design §6.4.3).
-  mutating func map(_ g: GroupID) -> TypeID {
-    keyOrderNeeded[Int(g)] = true
-    return type(.map(g))
-  }
+  /// `{ g }`. ``Program/keyOrderNeeded`` stays false: the static checks set it (design §5.8), so the machine must
+  /// run them on these programs to see the flag lowering would give it, and the reference ignores it.
+  mutating func map(_ g: GroupID) -> TypeID { type(.map(g)) }
 
   /// `min*max key => value`, or `key ^ => value` with `cut`; keyless when `key` is nil.
   mutating func entry(_ key: TypeID?, _ value: TypeID, cut: Bool = false, _ min: Int32 = 1, _ max: Int32 = 1) -> GroupID {
@@ -96,7 +94,9 @@ private let h01 = CBORValue.bytes(Data([0x01]))
 
 enum MapCases {
   /// Design §6.3's table, one row per schema and wire order. Ruby and Rust verdicts are in the design and in
-  /// Differential/manifest.tsv; here only ours.
+  /// Differential/manifest.tsv; here only ours. They are the oracles' verdicts on the schema as written there: the IR
+  /// has no trace of an explicit `1*1`, on which Rust's verdict depends (boundedcut2, full-cut-wild), so CDDL written
+  /// back from a program here is no faithful oracle input.
   static let table: [MatchCase] = [
     /// `*a a` never matches: the repetition is greedy and never gives back.
     MatchCase("star-then-one", [1, 2], false, "RFC 8610 Appendix A") { p in
@@ -115,7 +115,11 @@ enum MapCases {
       p.map(p.seq([p.cut("optional-key", p.int, 0, 1), p.wild]))
     },
     /// A value mismatch leaves the member to later entries.
-    MatchCase("twostar", ["a": 1, "b": "x"], true, "RFC 8610 §3.5.4, DT-18") { p in
+    MatchCase("twostar", ["a": 1, "b": "x"], true, "RFC 8610 §3.5.4 (\"does match\"), design §6.2") { p in
+      p.map(p.seq([p.entry(p.tstr, p.int, 0, inf), p.entry(p.tstr, p.tstr, 0, inf)]))
+    },
+    /// `* tstr => int` passes over "a", whose value fails, and takes "b" after it; "a" stays for the second entry.
+    MatchCase("twostar-rev", ["a": "x", "b": 1], true, "RFC 8610 §3.5.4 (\"does match\"), design §6.2") { p in
       p.map(p.seq([p.entry(p.tstr, p.int, 0, inf), p.entry(p.tstr, p.tstr, 0, inf)]))
     },
     /// RFC 9052 §3.1 `{ ? 4 => bstr, * label => values }`: a text kid falls to the wildcard (COSE x509 signed-01).
@@ -127,15 +131,15 @@ enum MapCases {
       p.map(p.seq([p.entry(p.tstr, p.int, cut: true), p.entry(p.tstr, p.tstr, 0, inf)]))
     },
     /// `* (tstr ^ => int)` is `* tstr ^ => int` (App. C substitution).
-    MatchCase("rep-cut-paren", ["a": 1, "b": 2], true, "RFC 8610 Appendix C, DT-20") { p in
+    MatchCase("rep-cut-paren", ["a": 1, "b": 2], true, "RFC 8610 Appendix C, DT-21") { p in
       p.map(p.rep(0, inf, p.entry(p.tstr, p.int, cut: true)))
     },
     /// `+ (tstr ^ => int)`.
-    MatchCase("plus-cut", ["a": 1, "b": 2], true, "RFC 8610 Appendix C, DT-20") { p in
+    MatchCase("plus-cut", ["a": 1, "b": 2], true, "RFC 8610 Appendix C, DT-21") { p in
       p.map(p.rep(1, inf, p.entry(p.tstr, p.int, cut: true)))
     },
     /// `2*2 (tstr ^ => int)`.
-    MatchCase("rep22-cut", ["a": 1, "b": 2], true, "RFC 8610 Appendix C, DT-20") { p in
+    MatchCase("rep22-cut", ["a": 1, "b": 2], true, "RFC 8610 Appendix C, DT-21") { p in
       p.map(p.rep(2, 2, p.entry(p.tstr, p.int, cut: true)))
     },
     /// `E, E` is `2*2 (E)`.
@@ -143,7 +147,7 @@ enum MapCases {
       p.map(p.seq([p.entry(p.tstr, p.int, cut: true), p.entry(p.tstr, p.int, cut: true)]))
     },
     /// The second iteration examines "b" by its key and cut-fails on its value.
-    MatchCase("rep-cut-fail", ["a": 1, "b": "x"], false, "RFC 8610 §3.5.4, DT-20") { p in
+    MatchCase("rep-cut-fail", ["a": 1, "b": "x"], false, "RFC 8610 §3.5.4, DT-21") { p in
       p.map(p.rep(0, inf, p.entry(p.tstr, p.int, cut: true)))
     },
     /// `//` absorbs the cut failure of `kind: "a"`: the discriminated-union idiom.
@@ -154,7 +158,8 @@ enum MapCases {
     MatchCase("cut-alt-wild", ["x": "s"], true, "design §6.4.2, DT-20 (Q1)") { p in
       p.map(p.choice([p.cut("x", p.int), p.wild]))
     },
-    /// The failed alternative gives back its pick of "a".
+    /// `//` absorbs the cut failure of "b", and the wildcard takes what is left. The verdict is the same whether or
+    /// not the failed alternative gives back its pick of "a"; cut-passed-alt is the row that needs the undo.
     MatchCase("seq-after-cut", ["a": 1, "b": "x"], true, "design §6.4.2, DT-20 (Q1)") { p in
       p.map(p.choice([p.seq([p.cut("a", p.int), p.cut("b", p.int)]), p.wild]))
     },
@@ -242,6 +247,16 @@ enum MapCases {
     MatchCase("zw-plus-array", ["s"], true, "design §6.2, RFC 8610 Appendix C") { p in
       p.array(p.seq([p.rep(1, inf, p.entry(nil, p.int, 0, 1)), p.entry(nil, p.tstr)]))
     },
+    /// `{ b: int, a: int }`: in a map the order of the entries is not relevant, so "b" takes its member though "a"
+    /// comes first in key order.
+    MatchCase("struct-out-of-key-order", ["a": 1, "b": 2], true, "RFC 8610 §2.1, §3.5.3") { p in
+      p.map(p.seq([p.cut("b", p.int), p.cut("a", p.int)]))
+    },
+    /// `{ ? "a" => {"x": int}, * tstr => any }`: the inner map's cut failure is a plain value mismatch for the outer
+    /// entry, which has no cut, so the wildcard takes "a".
+    MatchCase("nested-cut-stays", ["a": ["x": "s"]], true, "design §6.2 (cutFail never leaves its map), RFC 8610 §3.5.4") { p in
+      p.map(p.seq([p.entry(p.lit("a"), p.map(p.cut("x", p.int)), 0, 1), p.wild]))
+    },
     /// `t = [* t]`: sound recursion, and `"x"` is no array.
     MatchCase("rec-array", [["x"]], false, "RFC 8610 Appendix C") { p in
       let reference = p.type(.never)
@@ -256,6 +271,10 @@ enum MapCases {
     /// An undefined `$$socket` is the empty group choice, so `* $$socket` takes no member.
     MatchCase("map-empty-socket", ["a": 1], true, "RFC 8610 §3.9, design §6.2") { p in
       p.map(p.seq([p.rep(0, inf, p.group(.never)), p.wild]))
+    },
+    /// `* (//)`, the empty group choice, fails plainly, so the repetition takes no member.
+    MatchCase("map-empty-choice", ["a": 1], true, "RFC 8610 §3.9, design §6.2") { p in
+      p.map(p.seq([p.rep(0, inf, p.choice([])), p.wild]))
     },
   ]
 
@@ -336,7 +355,7 @@ enum MapCases {
       p.map(p.rep(2, 2, p.entry(p.tstr, p.int, cut: true)))
     },
     /// The second iteration cut-fails.
-    MatchCase("rep-cut-fail", ["a": 1, "b": "x"], false, "DT-20") { p in
+    MatchCase("rep-cut-fail", ["a": 1, "b": "x"], false, "DT-21") { p in
       p.map(p.rep(0, inf, p.entry(p.tstr, p.int, cut: true)))
     },
     /// `?` does not absorb a cut failure.
@@ -387,7 +406,7 @@ enum MapCases {
     MatchCase("rep-group-cut", ["a": "x"], false, "RFC 8610 Appendix C") { p in
       p.map(p.seq([p.rep(0, inf, p.cut("a", p.int)), p.wild]))
     },
-    /// The failed alternative gives back its picks.
+    /// `//` absorbs the cut failure, and the wildcard takes what is left.
     MatchCase("seq-after-cut", ["a": 1, "b": "x"], true, "DT-20") { p in
       p.map(p.choice([p.seq([p.cut("a", p.int), p.cut("b", p.int)]), p.wild]))
     },

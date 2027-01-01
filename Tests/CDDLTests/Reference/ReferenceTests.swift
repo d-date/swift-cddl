@@ -18,6 +18,7 @@ import Testing
     #expect(try Self.verdict(row, reversed: true) == row.matches, "in reversed wire order")
     #expect(try Self.verdict(row, program: row.program.inliningNamedGroups()) == row.matches, "named groups inlined")
     #expect(try Self.verdict(row, program: row.program.parenthesisingEntries()) == row.matches, "entries parenthesised")
+    #expect(try Self.verdict(row, program: row.program.unrollingRepetitions()) == row.matches, "repetitions unrolled")
   }
 
   @Test(arguments: MapCases.toy)
@@ -104,16 +105,19 @@ import Testing
   static let chunks: [UInt64] = Array(0..<8)
   static let casesPerChunk: UInt64 = 12_500
 
-  /// The verdicts of one chunk: the seeds where a variant disagreed, and how many cases matched, so that a
-  /// generator making only failures, or only matches, cannot satisfy a property vacuously.
+  /// The verdicts of one chunk: the seeds where a variant disagreed, how many cases matched, and how many verdicts
+  /// change when every cut is dropped, so that a generator making only failures, only matches, or cases that never
+  /// reach a cut (design §6.4.2) cannot satisfy a property vacuously.
   struct Tally {
     var cases = 0
     var matches = 0
+    var cutDependent = 0
     var disagreements: [UInt64] = []
 
-    mutating func count(_ verdict: Bool, _ variants: [Bool], seed: UInt64) {
+    mutating func count(_ verdict: Bool, _ variants: [Bool], withoutCuts: Bool, seed: UInt64) {
       cases += 1
       if verdict { matches += 1 }
+      if withoutCuts != verdict { cutDependent += 1 }
       if variants.contains(where: { $0 != verdict }) { disagreements.append(seed) }
     }
 
@@ -121,12 +125,13 @@ import Testing
       #expect(disagreements.isEmpty, "seeds \(disagreements.prefix(10))")
       #expect(matches * 10 > cases, "\(matches) of \(cases) match")
       #expect((cases - matches) * 10 > cases, "\(matches) of \(cases) match")
+      #expect(cutDependent * 100 > cases, "\(cutDependent) of \(cases) depend on a cut")
     }
   }
 
-  /// Property 2: permuting the wire order of every map never changes the verdict (design §6.4.3). Six items leave
-  /// no map more than two members, so a random order keeps a map as it is half the time; every map reversed
-  /// changes them all.
+  /// Property 2: permuting the wire order of every map never changes the verdict (design §6.4.3). A random order
+  /// may keep a map as it is; every map reversed changes each of two members or more. The reference always sorts,
+  /// so here this checks only that; the machine, which keeps wire order where it may, is what it is for.
   @Test(arguments: chunks)
   func permutingWireOrderKeepsTheVerdict(chunk: UInt64) throws {
     var tally = Tally()
@@ -138,13 +143,15 @@ import Testing
       let reversed = instance.reorderingMaps { $0.reverse() }
       let verdict = try ReferenceMatcher.verdict(program, root, instance)
       let variants = [try ReferenceMatcher.verdict(program, root, permuted), try ReferenceMatcher.verdict(program, root, reversed)]
-      tally.count(verdict, variants, seed: seed)
+      let withoutCuts = try ReferenceMatcher.verdict(program.droppingCuts(), root, instance)
+      tally.count(verdict, variants, withoutCuts: withoutCuts, seed: seed)
     }
     tally.check()
   }
 
   /// Property 5: RFC 8610 Appendix C's substitutions never change the verdict: a named group replaced by its
-  /// parenthesised definition, and `n*m K => V` written `n*m (K => V)` (reviews A-F1, A-F2).
+  /// parenthesised definition, `n*m K => V` written `n*m (K => V)` (reviews A-F1, A-F2), and `n*m (G)` unrolled
+  /// into copies of G. The reference treats a named group as its body, so inlining is for the machine's memo.
   @Test(arguments: chunks)
   func appendixCSubstitutionsKeepTheVerdict(chunk: UInt64) throws {
     var tally = Tally()
@@ -156,7 +163,9 @@ import Testing
       let verdict = try ReferenceMatcher.verdict(program, root, instance)
       let inlined = try ReferenceMatcher.verdict(program.inliningNamedGroups(), root, instance)
       let parenthesised = try ReferenceMatcher.verdict(program.parenthesisingEntries(), root, instance)
-      tally.count(verdict, [inlined, parenthesised], seed: seed | 1 << 32)
+      let unrolled = try ReferenceMatcher.verdict(program.unrollingRepetitions(), root, instance)
+      let withoutCuts = try ReferenceMatcher.verdict(program.droppingCuts(), root, instance)
+      tally.count(verdict, [inlined, parenthesised, unrolled], withoutCuts: withoutCuts, seed: seed | 1 << 32)
     }
     tally.check()
   }
@@ -167,23 +176,68 @@ import Testing
     for seed in UInt64(0)..<1_000 {
       var generator = Generator(seed: seed)
       let (program, root) = generator.program()
-      #expect(program.types.count + program.groups.count <= Generator.maxNodes)
+      // Leaves do not count (Generator).
+      let composites = program.types.count {
+        switch $0 {
+        case .choice, .array, .map, .ref: true
+        default: false
+        }
+      }
+      #expect(program.groups.count + composites <= Generator.maxNodes)
       for node in program.groups {
         switch node {
         case .entry(let key, let cut, _, _, _):
           if cut { seen.insert("cut") }
           if let key { seen.insert(program.literal(key) == nil ? "type key" : "literal key") }
+        case .sequence(let list) where list.count > 2: seen.insert("sequence of 3 or more")
         case .choice: seen.insert("choice")
         case .repetition: seen.insert("repetition")
         case .ref: seen.insert("named group")
         default: break
         }
       }
+      for (id, node) in program.types.enumerated() {
+        guard case .ref(let target) = node else { continue }
+        seen.insert(Self.reaches(program, from: target, TypeID(id)) ? "recursive type" : "named type")
+      }
       var arena = Arena()
       var budget = Budget(CDDLValidationOptions())
       _ = try arena.append(generator.instance(program, root), parent: -1, budget: &budget)
-      #expect(arena.kind.count <= Generator.maxItems)
+      let keys = arena.kind.indices.reduce(0) { $0 + Int(arena.memberCount(ItemID($1)) ?? 0) }
+      #expect(arena.kind.count - keys <= Generator.maxItems)
+      if arena.kind.indices.contains(where: { arena.memberCount(ItemID($0)) ?? 0 > 2 }) { seen.insert("map of 3 or more") }
     }
-    #expect(seen == ["cut", "type key", "literal key", "choice", "repetition", "named group"])
+    #expect(
+      seen == [
+        "cut", "type key", "literal key", "sequence of 3 or more", "choice", "repetition", "named group", "named type",
+        "recursive type", "map of 3 or more",
+      ]
+    )
+  }
+
+  /// Whether type `target` can be reached from type `start`. Tests may recurse.
+  private static func reaches(_ p: Program, from start: TypeID, _ target: TypeID) -> Bool {
+    var types: Set<TypeID> = []
+    var groups: Set<GroupID> = []
+    func type(_ t: TypeID) -> Bool {
+      guard t != target else { return true }
+      guard types.insert(t).inserted else { return false }
+      switch p.types[Int(t)] {
+      case .choice(let list): return p.list(list).contains { type($0) }
+      case .array(let g), .map(let g): return group(g)
+      case .ref(let body): return type(body)
+      default: return false
+      }
+    }
+    func group(_ g: GroupID) -> Bool {
+      guard groups.insert(g).inserted else { return false }
+      switch p.groups[Int(g)] {
+      case .entry(_, _, let value, _, _): return type(value)
+      case .sequence(let list), .choice(let list): return p.list(list).contains { group($0) }
+      case .repetition(_, _, let body), .ref(let body): return group(body)
+      case .never: return false
+      }
+    }
+    return type(start)
   }
 }
