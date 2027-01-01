@@ -329,4 +329,18 @@ import Testing
     // Each set bit adds an interned item, the controller and the control.
     #expect(eight == zeros + 8 * 3)
   }
+
+  /// Design §6.13 point 6: bit numbers depend neither on `Int32` nor on the width of `Int`. A string of 2^28 + 1
+  /// bytes has bits 2^31 - 1 and 2^31 on either side of the last byte boundary.
+  @Test func bitNumbersPassInt32() throws {
+    var build = IRBuilder()
+    let root = build.control(.bits, build.bstr(), build.range(1 << 31 - 1, 1 << 31))
+    var data = Data(count: 1 << 28 + 1)
+    data[1 << 28 - 1] = 0x80
+    data[1 << 28] = 0x01
+    let run = try build.run(.bytes(data), root, options: CDDLValidationOptions(maxSteps: 10_000_000))
+    #expect(run.matched)
+    // 1 item, the control, the target, the control again, the scan, and 3 steps for each set bit.
+    #expect(run.steps == 4 + (1 << 28 + 1 + 63) / 64 + 2 * 3)
+  }
 }

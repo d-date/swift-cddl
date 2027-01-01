@@ -4,8 +4,9 @@ extension Machine {
   /// `target .op controller` against the frame's item: the target first, then the operator, whose "does not match"
   /// is a failed match, not an error (design §6.9).
   ///
-  /// pc 1 has matched the target; pc 2 returns what the controller gave; pc 3 has matched a set bit's number; pc 4
-  /// has matched the controller that `.ne` and `.default` exclude; pc 5 has matched a string's length.
+  /// pc 1 has matched the target; pc 2 returns what the controller gave; pc 3 has matched the number of a set bit,
+  /// whose synthetic item is `i`; pc 4 has matched the controller that `.ne` and `.default` exclude; pc 5 has
+  /// matched a string's length.
   mutating func stepControl(_ f: inout Frame, _ control: Control, _ result: Int32) throws(CDDLValidationError) -> Step {
     let item = f.item
     switch f.pc {
@@ -18,7 +19,8 @@ extension Machine {
       return .done(result)
     case 3:
       guard result == 1 else { return fail(item, f, "has a bit set whose number is not in the controller") }
-      return try nextBit(&f, control)
+      guard case .uint(let bit) = arena.kind[Int(f.i)] else { preconditionFailure("A bit number is a uint") }
+      return try nextBit(&f, control, from: bit + 1)
     case 4:
       return result == 1 ? fail(item, f, "is the value the controller excludes") : .done(1)
     default:
@@ -46,7 +48,7 @@ extension Machine {
       default: return fail(item, f, "is neither a byte string nor an unsigned integer, which .bits needs")
       }
       f.pc = 3
-      return try nextBit(&f, control)
+      return try nextBit(&f, control, from: 0)
     case .cbor, .cborseq:
       // RFC 8610 §3.8.4: bytes that are not one data item (or a sequence) do not match (design §7).
       guard let payload = try payload(of: item, asSequence: control.op == .cborseq) else {
@@ -84,29 +86,32 @@ extension Machine {
     }
   }
 
-  /// Matches the number of the next bit set in the frame's item, from bit `f.i`, against the controller; matches when
-  /// no bit is left. A bit of a byte string is `str[n >> 3] & (1 << (n & 7))`, of an unsigned integer `v & (1 << n)`.
-  private mutating func nextBit(_ f: inout Frame, _ control: Control) throws(CDDLValidationError) -> Step {
+  /// Matches the number of the next bit set in the frame's item, from bit `start`, against the controller, with its
+  /// synthetic item in `f.i`; matches when no bit is left. A bit of a byte string is `str[n >> 3] & (1 << (n & 7))`,
+  /// of an unsigned integer `v & (1 << n)`. Bit numbers are `UInt64`: a byte string may have more bits than `Int32`
+  /// or a 32-bit `Int` holds (design §6.13).
+  private mutating func nextBit(_ f: inout Frame, _ control: Control, from start: UInt64) throws(CDDLValidationError) -> Step {
     let item = f.item
-    var bit: Int?
+    var bit: UInt64?
     switch (arena.kind[Int(item)], arena.value[Int(item)]) {
     case (_, .bytes(let bytes)):
-      var byte = Int(f.i) >> 3
-      var mask = UInt8(truncatingIfNeeded: 0xFF << (Int(f.i) & 7))
+      // `start` is at most one past the last bit, so its byte fits `Int`.
+      var byte = Int(start >> 3)
+      var mask = UInt8(truncatingIfNeeded: 0xFF << (start & 7))
       while byte < bytes.count, bit == nil {
         let set = bytes[bytes.startIndex + byte] & mask
-        if set != 0 { bit = byte << 3 + set.trailingZeroBitCount }
+        if set != 0 { bit = UInt64(byte) << 3 + UInt64(set.trailingZeroBitCount) }
         byte += 1
         mask = 0xFF
       }
     case (.uint(let value), _):
-      if f.i < 64, value >> f.i != 0 { bit = Int(f.i) + (value >> f.i).trailingZeroBitCount }
+      if start < 64, value >> start != 0 { bit = start + UInt64((value >> start).trailingZeroBitCount) }
     default:
       preconditionFailure(".bits has checked the target")
     }
     guard let bit else { return .done(1) }
-    f.i = Int32(bit + 1)
-    return call(.type, control.controller, try synthetic(UInt64(bit), from: item), from: f)
+    f.i = try synthetic(bit, from: item)
+    return call(.type, control.controller, f.i, from: f)
   }
 
   /// Whether `uint .size controller` holds `value`, that is `value < 256^N` for some N of the controller, which
