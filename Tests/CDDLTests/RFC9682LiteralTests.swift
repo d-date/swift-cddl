@@ -78,11 +78,35 @@ import Testing
     #expect(diagnostic.span?.utf8Offsets == 4..<(4 + literal.utf8.count))
   }
 
-  /// An occurrence bound or the number of `#N.n` beyond 64 bits: unsupported in 0.1 (design §5.1).
-  @Test(arguments: ["a = [18446744073709551616* int]", "a = [*18446744073709551616 int]", "a = #6.18446744073709551616(int)"])
-  func rejectsUIntsBeyond64BitsWhereTheyAreNoValue(source: String) throws {
+  static let uintsBeyond64Bits: [(String, Range<Int>)] = [
+    /// occur = [uint] "*" [uint]: the lower bound, without the "*".
+    ("a = [18446744073709551616* int]", 5..<25),
+    /// occur: the upper bound, decimal and hexadecimal.
+    ("a = [*18446744073709551616 int]", 6..<26), ("a = [0*0x10000000000000000 int]", 7..<26),
+    /// head-number = uint, of #6 and #7.
+    ("a = #6.18446744073709551616(int)", 7..<27), ("a = #7.18446744073709551616", 7..<27),
+    /// "#" DIGIT ["." uint].
+    ("a = #0.18446744073709551616", 7..<27),
+  ]
+
+  /// An occurrence bound or the number of `#N.n` beyond 64 bits: unsupported in 0.1 (design §5.1). The span and the
+  /// message hold the digits.
+  @Test(arguments: uintsBeyond64Bits)
+  func rejectsUIntsBeyond64BitsWhereTheyAreNoValue(source: String, offsets: Range<Int>) throws {
     let diagnostic = try #require(syntaxDiagnostic(source))
     #expect(diagnostic.code == .unsupported)
+    #expect(diagnostic.span?.utf8Offsets == offsets)
+    let digits = String(decoding: Array(source.utf8)[offsets], as: UTF8.self)
+    #expect(diagnostic.message.hasPrefix(digits + " does not fit in 64 bits"), "\(diagnostic.message)")
+  }
+
+  /// number: `Double(String)` rounds at most 16 384 bytes, so a longer float is valid syntax this version does not
+  /// round (DT-11).
+  @Test func roundsFloatsOfUpTo16384Bytes() throws {
+    #expect(Self.value("1." + String(repeating: "9", count: 16382)) == "2.0")
+    let diagnostic = try #require(syntaxDiagnostic("a = 1." + String(repeating: "9", count: 16383)))
+    #expect(diagnostic.code == .unsupported)
+    #expect(diagnostic.span?.utf8Offsets == 4..<16389)
   }
 
   // MARK: Text strings
@@ -149,6 +173,14 @@ import Testing
     let diagnostic = try #require(syntaxDiagnostic("a = " + literal))
     #expect(diagnostic.code == .syntax)
     #expect(diagnostic.span?.utf8Offsets == offsets, "\(diagnostic.message)")
+  }
+
+  /// NONASCII = %xA0-D7FF / %xE000-10FFFD: U+10FFFE and U+10FFFF are allowed nowhere, in strings and comments
+  /// neither.
+  @Test(arguments: ["a = \"\u{10FFFE}\"", "a = '\u{10FFFF}'", "a = 1 ; \u{10FFFF}"])
+  func namesTheScalarsNoStringHolds(source: String) throws {
+    let diagnostic = try #require(syntaxDiagnostic(source))
+    #expect(diagnostic.message.hasSuffix("is not allowed in CDDL (RFC 9682 Appendix A, NONASCII)"), "\(diagnostic.message)")
   }
 
   // MARK: RFC 9682 §2.2
@@ -242,8 +274,9 @@ import Testing
     (#"h'00\r'"#, 4..<11),
     /// bsqual = "b64": one character in the last group is no byte (DT-09).
     ("b64'A'", 4..<10), ("b64'AQIDB'", 4..<14),
-    /// bsqual = "b64": padding only at the end, and only what the last group lacks (DT-09).
+    /// bsqual = "b64": padding only at the end, and only what the last group lacks (DT-09, RFC 4648 §4).
     ("b64'A=Q='", 4..<13), ("b64'AQ='", 4..<12), ("b64'AQ==='", 4..<14), ("b64'AQID='", 4..<14),
+    ("b64'===='", 4..<13), ("b64'AQID=='", 4..<15), ("b64'AQID===='", 4..<17), ("b64'AQ======'", 4..<17),
     /// bsqual = "b64": only the two alphabets.
     ("b64'A*'", 4..<11),
   ]

@@ -16,16 +16,27 @@
 //    `"#" DIGIT ["." uint]` matches instead, leaving the group to be the next entry: `[#6.5(a: int)]` is
 //    `[#6.5, (a: int)]`. The group read as the cover is kept for that entry, so nothing is read twice. (The design
 //    lists the first three; it is silent on this one.)
+//
+// `occur = [uint] "*" [uint]` is one token in design §5.1, but only a grpent starts with it: after a key, an
+// occurrence, "/" or an operator the PEG reads the `uint` as the type and `"*" [uint]` as the next entry's
+// occurrence (`[x: 1*2 int]` is `[x: 1, *2 int]`). So the lexer reads the two apart, and a grpent joins them.
 
 extension AST {
   /// Parses `sources` as one specification, in order, with a line break between each (``CDDLSchema``). A rule may go
   /// on from one source into the next, but a token, such as a string literal, ends in its source.
   init(parsing sources: [CDDLSource]) throws(CDDLSchemaError) {
     var lexer = Lexer()
-    for source in sources { try lexer.lex(source) }
+    var lexError: CDDLSchemaError?
+    do throws(CDDLSchemaError) {
+      for source in sources { try lexer.lex(source) }
+    } catch {
+      lexError = error
+    }
+    // After a lexical error, the tokens before it end the input, so a syntax error before it comes first (design §7).
     lexer.finish()
-    var parser = Parser(ast: lexer.ast, tokens: lexer.tokens)
+    var parser = Parser(ast: lexer.ast, tokens: lexer.tokens, lexError: lexError)
     try parser.parse()
+    if let lexError { throw lexError }
     self = parser.ast
   }
 }
@@ -43,10 +54,13 @@ private struct Parser {
   var result: Int32 = -1
   /// Case 4 of the file comment: a group already read at token `token`, whose `)` is at `end - 1`.
   var readGroup: (token: Int, node: Int32, end: Int)?
+  /// The error that ended lexing early: the ``TokenKind/end`` token stands where it is.
+  let lexError: CDDLSchemaError?
 
-  init(ast: AST, tokens: [Token]) {
+  init(ast: AST, tokens: [Token], lexError: CDDLSchemaError?) {
     self.ast = ast
     self.tokens = tokens
+    self.lexError = lexError
   }
 
   // MARK: Frames
@@ -232,7 +246,9 @@ private struct Parser {
       try continueGroup(group)
     case .afterHeadNumber(let major, let first):
       let numberType = result
-      guard take(.greater) else { throw expected("\">\"") }
+      guard !tokens[position].spaced, take(.greater) else {
+        throw expected("\">\" right after the type: head-number = \"<\" type \">\" has no S (RFC 9682 Appendix A)")
+      }
       if major == 7 {
         result = node(.major(7, .type), from: first, child: numberType)
         return
@@ -253,7 +269,7 @@ private struct Parser {
   private mutating func startType2() throws(CDDLSchemaError) {
     let first = position
     switch tokens[position].kind {
-    case .integer(let value):
+    case .integer(let value, _):
       position += 1
       result = node(.integer(value), from: first)
     case .float(let bits):
@@ -296,6 +312,9 @@ private struct Parser {
       if number == .type {
         // The lexer ends `#6.` and `#7.` right before `<`.
         position += 1
+        guard !tokens[position].spaced else {
+          throw expected("a type right after \"<\": head-number = \"<\" type \">\" has no S (RFC 9682 Appendix A)")
+        }
         stack.append(.afterHeadNumber(major: major, first: first))
         stack.append(.type)
       } else if major == 6, tokens[position].kind == .punctuation(.openParenthesis), !tokens[position].spaced {
@@ -334,10 +353,25 @@ private struct Parser {
   private mutating func startEntry(commitsToType: Bool) throws(CDDLSchemaError) {
     let first = position
     var occurrence: Occurrence?
-    if case .occurrence(let value, let leadingNumber) = tokens[position].kind {
-      if commitsToType && leadingNumber {
-        throw expected("a type: the type alternative of the rule takes the number before \"*\" (RFC 8610 Appendix A); parenthesize the group")
+    if case .integer(let min, beforeStar: true) = tokens[position].kind, case .occurrence(let star) = tokens[position + 1].kind {
+      // `uint "*" [uint]`: the file comment.
+      position += 1
+      if commitsToType {
+        throw expected("a rule name: the type alternative of the rule takes the number before \"*\" (RFC 8610 Appendix A); parenthesize the group")
       }
+      guard case .unsigned(let min) = min else {
+        let token = tokens[first]
+        throw CDDLSchemaError(diagnostics: [
+          CDDLDiagnostic(
+            code: .unsupported,
+            message: "\(text(of: token)) does not fit in 64 bits, which this version needs here",
+            span: ast.span(source: token.source, offsets: token.start..<token.end)
+          )
+        ])
+      }
+      occurrence = Occurrence(min: min, max: star.max)
+      position += 1
+    } else if case .occurrence(let value) = tokens[position].kind {
       occurrence = value
       position += 1
     }
@@ -519,14 +553,16 @@ private struct Parser {
     return true
   }
 
+  /// The syntax error at the current token, or the lexical error there.
   private func expected(_ what: String) -> CDDLSchemaError {
     let token = tokens[position]
-    let source = ast.sources[Int(token.source)]
-    let found =
-      token.kind == .end
-      ? "the end of the source"
-      : "\"\(String(decoding: source.utf8[Int(token.start)..<Int(token.end)].prefix(40), as: UTF8.self))\""
+    if token.kind == .end, let lexError { return lexError }
+    let found = token.kind == .end ? "the end of the source" : "\"\(text(of: token).prefix(40))\""
     let span = ast.span(source: token.source, offsets: token.start..<token.end)
     return CDDLSchemaError(diagnostics: [CDDLDiagnostic(code: .syntax, message: "Expected \(what), found \(found)", span: span)])
+  }
+
+  private func text(of token: Token) -> String {
+    String(decoding: ast.sources[Int(token.source)].utf8[Int(token.start)..<Int(token.end)], as: UTF8.self)
   }
 }

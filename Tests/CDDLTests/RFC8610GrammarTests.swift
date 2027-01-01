@@ -65,8 +65,8 @@ import Testing
     ("a = & g b = &h<int>", "type a = &g\ntype b = &h<int>"),
     /// type2 = "#" "6" ["." head-number] "(" S type S ")".
     ("a = #6.32( tstr ) b = #6(any) c = #6.0x20(tstr)", "type a = #6.32(tstr)\ntype b = #6(any)\ntype c = #6.32(tstr)"),
-    /// head-number = "<" type ">": a whole type (RFC 9682 §3.2).
-    ("a = #6.< 1 / 2 >(tstr)", "type a = #6.<(1 / 2)>(tstr)"),
+    /// head-number = "<" type ">": a whole type (RFC 9682 §3.2), with no S after "<" or before ">".
+    ("a = #6.<1 / 2>(tstr)", "type a = #6.<(1 / 2)>(tstr)"),
     /// type2 = "#" "7" ["." head-number].
     ("a = #7 b = #7.25 c = #7.<20..23>", "type a = #7\ntype b = #7.25\ntype c = #7.<(20 .. 23)>"),
     /// type2 = "#" DIGIT ["." uint], which DIGIT admits 8 and 9 to, and `#6` without a content falls to.
@@ -137,6 +137,18 @@ import Testing
     ("g = * x: int h = + int", "group g = 0* x: int\ngroup h = 1* int"),
     /// rule: a parenthesized group choice or an empty group is a grpent.
     ("g = (int // tstr) h = ()", "group g = (int // tstr)\ngroup h = ()"),
+    /// occur = [uint] "*" [uint] starts only a grpent: after a key the number is the type, and "*" the next entry's.
+    ("a = [x: 1* int]", "type a = [x: 1, 0* int]"),
+    /// As above, after an occurrence, whose [uint] "*" is greedy, so the type is the number.
+    ("a = [? 1*2 int, + 2* int]", "type a = [0*1 1, 0*2 int, 1* 2, 0* int]"),
+    /// As above, after "=>", with hexadecimal and binary numbers.
+    ("a = {\"k\" => 1*2 int, x: 0x1*0b1 int}", "type a = {\"k\" => 1, 0*2 int, x: 1, 0*1 int}"),
+    /// As above, after "/", a range operator and a control operator.
+    ("a = [int / 1*2 tstr, 1 .. 2*3 int, tstr .size 3*4 int]", "type a = [(int / 1), 0*2 tstr, (1 .. 2), 0*3 int, (tstr .size 3), 0*4 int]"),
+    /// occur: uint has no "-", so `-0*2` is the number 0 and an occurrence.
+    ("a = [-0*2 int]", "type a = [0, 0*2 int]"),
+    /// As above, beyond 64 bits: a type, which lowering reports (DT-12), not an occurrence bound.
+    ("a = [x: 18446744073709551616* int]", "type a = [x: outOfRange, 0* int]"),
   ]
 
   @Test(arguments: pegPoints)
@@ -151,8 +163,8 @@ import Testing
     ("g = x: int", 4..<10, 1, 5),
     /// As above, with "=>" (DT-02).
     ("b = 1\ng = 1 => int", 10..<18, 2, 5),
-    /// rule: the type alternative commits to `g = 1` before "*"; the span is the occurrence.
-    ("g = 1*2 int", 4..<7, 1, 5),
+    /// rule: the type alternative commits to `g = 1`, so "*2" starts no rule; the span is the occurrence.
+    ("g = 1*2 int", 5..<7, 1, 6),
     /// memberkey: only a bareword or a value before ":".
     ("a = {x<int>: int}", 11..<12, 1, 12),
     /// type1 takes one operator.
@@ -161,6 +173,8 @@ import Testing
     ("a = [int / (x: int)]", 11..<19, 1, 12),
     /// type2: after `#6.<t>` the content follows at once.
     ("a = #6.<1> (int)", 11..<12, 1, 12),
+    /// head-number = "<" type ">": no S after "<" or before ">", unlike genericarg.
+    ("a = #6.< 1>(tstr)", 9..<10, 1, 10), ("a = #6.<1 >(tstr)", 10..<11, 1, 11), ("a = #7.<\n1>", 9..<10, 2, 1),
     /// genericarg: no S before "<".
     ("a = b <int>", 6..<7, 1, 7),
     /// genericparm: no trailing comma.
@@ -183,6 +197,10 @@ import Testing
     ("\u{FEFF}a = int", 0..<3, 1, 1),
     /// NONASCII: only in strings and comments.
     ("a = \u{E9}", 4..<6, 1, 5),
+    /// The first error in source order, though a literal after it has no value or is unsupported (design §7).
+    ("a = [ : ]\nb = h'0'", 6..<7, 1, 7), ("a = [ : ]\nb = [*18446744073709551616 int]", 6..<7, 1, 7),
+    /// As above, with the hint of DT-02 before an escape that RFC 9682 dropped.
+    ("a = x: int\nb = \"\\q\"", 4..<10, 1, 5),
   ]
 
   @Test(arguments: syntaxErrors)
@@ -200,6 +218,11 @@ import Testing
   @Test func aByteOrderMarkGetsItsOwnMessage() throws {
     let diagnostic = try #require(syntaxDiagnostic("\u{FEFF}a = int"))
     #expect(diagnostic.message.contains("byte order mark"))
+  }
+
+  @Test func theFoundTokenIsCutBetweenCharacters() throws {
+    let diagnostic = try #require(syntaxDiagnostic("a = 1 \"" + String(repeating: "é", count: 50) + "\""))
+    #expect(diagnostic.message == "Expected a rule name, found \"\"" + String(repeating: "é", count: 39) + "\"")
   }
 
   // MARK: Both oracles
@@ -450,6 +473,22 @@ import Testing
     ("start = 1.5.size 3", true),
     /// the rule takes 1; * 2 is left over.
     ("start = 1 * 2", false),
+    /// occur starts only a grpent: after a key, 1 is the type and * int the next entry.
+    ("start = [x: 1* int]", true),
+    /// as above, after an occurrence.
+    ("start = [? 1*2 int]", true),
+    /// as above, after "/".
+    ("start = [int / 1*2 tstr]", true),
+    /// as above, after a control operator.
+    ("start = [tstr .size 3*4 int]", true),
+    /// uint has no "-", so -0 then *2.
+    ("start = [-0*2 int]", true),
+    /// int = ["-"] uint has no bound (DT-12), and occur starts only a grpent. Rust rejects it: its integers stop at 64 bits.
+    ("start = [x: 18446744073709551616* int]", true),
+    /// head-number = "<" type ">" has no S. Rust accepts it: it allows S inside the angle brackets.
+    ("start = #6.< 1>(tstr)", false),
+    /// as above, before ">". Ruby accepts it: its type takes S after the last type1. Rust accepts it: it allows S inside the angle brackets.
+    ("start = #6.<1 >(tstr)", false),
   ]
 
   @Test(arguments: acceptance)
@@ -457,10 +496,6 @@ import Testing
     let diagnostic = syntaxDiagnostic(source)
     #expect((diagnostic == nil) == accepted, "\(diagnostic?.description ?? "accepted")")
     #expect(diagnostic == nil || diagnostic?.code == .syntax)
-  }
-
-  @Test func theCrossCheckHasAtLeastSixtyRows() {
-    #expect(Self.acceptance.count >= 60)
   }
 
   // MARK: Whole specifications
@@ -531,12 +566,20 @@ import Testing
     ]
   }()
 
-  /// The arguments are indices into `deep`, so the test log does not print the sources.
+  /// The arguments are indices into `deep`, so the test log does not print the sources. Following the last child
+  /// from the rule passes every level and ends at the innermost literal or name.
   @Test(arguments: deep.indices)
   func parsesDeepNesting(index: Int) throws {
     let (shape, source) = Self.deep[index]
     let ast = try parseCDDL(source)
     #expect(ast.rules.count == 1, "\(shape)")
-    #expect(ast.nodes.count > 100_000, "\(shape)")
+    var node = ast.rules[0]
+    var length = 0
+    while let child = ast.children(node).last {
+      node = child
+      length += 1
+    }
+    #expect(length > 100_000, "\(shape)")
+    #expect(dump(ast, node) == (shape == "control" ? "1" : "int"), "\(shape)")
   }
 }

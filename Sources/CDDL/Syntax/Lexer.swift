@@ -19,14 +19,16 @@ enum TokenKind: Equatable, Sendable {
   case name(Int32)
   /// `ctlop`: the name after the dot.
   case control(Int32)
-  case integer(IntegerLiteral)
+  /// `int`. `beforeStar` is whether it is a `uint` with `*` right after it: the two are one `occur` where a grpent
+  /// starts (`[1*2 int]`), and a type and the next entry's occurrence elsewhere (`[x: 1*2 int]`).
+  case integer(IntegerLiteral, beforeStar: Bool)
   case float(bitPattern: UInt64)
   /// An index into ``AST/strings``.
   case text(Int32)
   /// An index into ``AST/strings``.
   case bytes(Int32)
-  /// `occur`. `leadingNumber` is whether it starts with a `uint`, as `1*` and `1*2` do.
-  case occurrence(Occurrence, leadingNumber: Bool)
+  /// `occur`: `"*" [uint]`, `?` or `+`. The `uint` before a `*` is an `integer` token.
+  case occurrence(Occurrence)
   /// `#`, `#N`, `#N.n`, or `#6.` and `#7.` before a `<`, which `number` then is `.type`.
   case hash(major: UInt8?, number: HeadNumber)
   case punctuation(Punctuation)
@@ -116,14 +118,13 @@ struct Lexer {
       return .control(intern(id()))
     case UInt8(ascii: "*"):
       position += 1
-      let max = try optionalUInt()
-      return .occurrence(Occurrence(min: 0, max: max), leadingNumber: false)
+      return .occurrence(Occurrence(min: 0, max: isDigit(peek(0)) ? try uint() : nil))
     case UInt8(ascii: "?"):
       position += 1
-      return .occurrence(Occurrence(min: 0, max: 1), leadingNumber: false)
+      return .occurrence(Occurrence(min: 0, max: 1))
     case UInt8(ascii: "+"):
       position += 1
-      return .occurrence(Occurrence(min: 1, max: nil), leadingNumber: false)
+      return .occurrence(Occurrence(min: 1, max: nil))
     case UInt8(ascii: "="):
       return punctuation(peek(1) == UInt8(ascii: ">") ? (.arrow, 2) : (.equals, 1))
     case UInt8(ascii: "/"):
@@ -198,8 +199,8 @@ struct Lexer {
 
   // MARK: Numbers
 
-  /// `number` or `occur` with a leading `uint`: `hexfloat / (int ["." fraction] ["e" exponent])`. An optional part
-  /// that is not complete is not taken, so `1.e3` is `1` and `.e3`, and `[0x]` is `0` and `x` (design §5.1).
+  /// `number`: `hexfloat / (int ["." fraction] ["e" exponent])`. An optional part that is not complete is not taken,
+  /// so `1.e3` is `1` and `.e3`, and `[0x]` is `0` and `x` (design §5.1).
   private mutating func number() throws(CDDLSchemaError) -> TokenKind {
     let start = position
     let negative = bytes[position] == UInt8(ascii: "-")
@@ -242,17 +243,17 @@ struct Lexer {
       }
       return .float(bitPattern: try float(from: start))
     }
-    if !negative, peek(0) == UInt8(ascii: "*") {
-      position += 1
-      let min = try checkedUInt(magnitude, from: start)
-      return .occurrence(Occurrence(min: min, max: try optionalUInt()), leadingNumber: true)
-    }
+    let value: IntegerLiteral
     if magnitude.high == 0, !negative || magnitude.low == 0 {
-      return .integer(.unsigned(magnitude.low))
+      value = .unsigned(magnitude.low)
+    } else if negative, magnitude.high == 0 {
+      value = .negative(magnitude.low - 1)
+    } else if negative, magnitude.high == 1, magnitude.low == 0 {
+      value = .negative(.max)
+    } else {
+      value = .outOfRange
     }
-    if negative, magnitude.high == 0 { return .integer(.negative(magnitude.low - 1)) }
-    if negative, magnitude.high == 1, magnitude.low == 0 { return .integer(.negative(.max)) }
-    return .integer(.outOfRange)
+    return .integer(value, beforeStar: !negative && peek(0) == UInt8(ascii: "*"))
   }
 
   /// The radix of the `uint` at `position`, past its `0x` or `0b`: `0x` and `0b` need a digit after them, or the
@@ -302,26 +303,25 @@ struct Lexer {
   /// The float from `start` to `position`, rounded by `Double(String)`, which reads hexfloats too once `0X` and `P`
   /// are lowercase (design §5.1). Overflow gives ±∞ (DT-11).
   private func float(from start: Int) throws(CDDLSchemaError) -> UInt64 {
-    guard let value = Double(string(start..<position).lowercased()) else {
-      throw syntax(start..<position, "\(string(start..<position)) is not a number this reader can round")
+    // Double(String) gives nil beyond 16 384 bytes, so longer literals are unsupported, on every platform alike. If a
+    // schema ever needs one, keep ~800 significant digits and a sticky digit, and move the rest into the exponent.
+    guard position - start <= 16_384, let value = Double(string(start..<position).lowercased()) else {
+      throw CDDLSchemaError(diagnostics: [
+        CDDLDiagnostic(
+          code: .unsupported,
+          message: "A float literal of more than 16 384 bytes is more than this version can round",
+          span: ast.span(source: source, offsets: Int32(start)..<Int32(position))
+        )
+      ])
     }
     return value.bitPattern
   }
 
-  /// The `uint` at `position`, which starts with a digit.
+  /// The `uint` at `position`, which starts with a digit: an occurrence's upper bound or the number of `#N.n`, which
+  /// beyond 64 bits is unsupported in 0.1 (design §5.1).
   private mutating func uint() throws(CDDLSchemaError) -> UInt64 {
     let start = position
-    let radix = self.radix()
-    return try checkedUInt(digits(radix: radix), from: start)
-  }
-
-  /// The `uint` at `position` if a digit is there.
-  private mutating func optionalUInt() throws(CDDLSchemaError) -> UInt64? {
-    isDigit(peek(0)) ? try uint() : nil
-  }
-
-  /// A `uint` that is an occurrence bound or the number of `#N.n`: beyond 64 bits, unsupported in 0.1 (design §5.1).
-  private func checkedUInt(_ magnitude: (high: UInt64, low: UInt64), from start: Int) throws(CDDLSchemaError) -> UInt64 {
+    let magnitude = digits(radix: radix())
     guard magnitude.high == 0 else {
       throw CDDLSchemaError(diagnostics: [
         CDDLDiagnostic(
@@ -505,7 +505,8 @@ struct Lexer {
       }
       values.append(value)
     }
-    guard values.count % 4 != 1, padding == 0 || (values.count + padding) % 4 == 0 else {
+    // `=` only completes the last group: one after three characters, two after two (RFC 4648 §4).
+    guard values.count % 4 != 1, padding == 0 || (values.count % 4 >= 2 && values.count % 4 + padding == 4) else {
       throw syntax(start..<position, "A b64'' literal has \(values.count) characters and \(padding) padding, which is no whole number of bytes")
     }
     var result: [UInt8] = []
@@ -592,6 +593,8 @@ struct Lexer {
       message = "The source starts with a byte order mark (U+FEFF); save it as UTF-8 without one"
     case 0...0x1F, 0x7F...0x9F:
       message = "The control character U+\(hex(scalar)) is not allowed in CDDL (RFC 9682 Appendix A, NONASCII)"
+    case 0x10FFFE...:
+      message = "U+\(hex(scalar)) is not allowed in CDDL (RFC 9682 Appendix A, NONASCII)"
     case 0x21...0x7E:
       message = "\(Character(Unicode.Scalar(scalar)!)) cannot start any CDDL syntax here"
     default:
