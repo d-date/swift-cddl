@@ -412,6 +412,8 @@ func cborMap(_ members: [(CBORValue, CBORValue)]) -> CBORValue { .map(try! CBORM
     ({ b in b.map(b.entry(0, 1, b.int())) }, [], true),
     /// RFC 8610 §3.9: `{* $$undefined}` matches the empty map.
     ({ b in b.map(b.repetition(0, -1, b.group(.never))) }, [], true),
+    /// Design §6.2: an empty group choice, which an undefined `$$x` is, fails without a cut, so `?` absorbs it.
+    ({ b in b.map(b.sequence(b.repetition(0, 1, b.group(.choice(0..<0))), wildcard(&b))) }, [("a", 1)], true),
     /// A map type matches only a map.
     ({ b in b.map(b.sequence()) }, [], true),
     /// A named group in a map is its body: `g = (a: int, b: tstr)`, `{g}`.

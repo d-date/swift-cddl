@@ -386,7 +386,8 @@ struct Machine {
         try undo(slot, to: f.mark)
         f.allCut = f.allCut && result == 2
       }
-      guard f.pc < list.count else { return .done(f.allCut ? 2 : 0) }
+      // A choice of no alternatives cut nothing, so it fails plainly (design §6.2, `$$x`).
+      guard f.pc < list.count else { return .done(f.allCut && !list.isEmpty ? 2 : 0) }
       f.pc += 1
       return call(.map, program.lists[Int(list.lowerBound + f.pc - 1)], f.item, from: f)
     case .repetition(let min, let max, let body):
