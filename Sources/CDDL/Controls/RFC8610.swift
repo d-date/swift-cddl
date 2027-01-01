@@ -35,7 +35,8 @@ extension Machine {
       case (_, .bytes(let bytes)): length = bytes.count
       case (_, .text(let text)): length = text.utf8.count
       case (.uint(let value), _):
-        return fitsSize(value, control.controller) ? .done(1) : fail(item, f, "needs more bytes than the controller allows")
+        let fits = fitsSize(value, try resolved(control.controller))
+        return fits ? .done(1) : fail(item, f, "needs more bytes than the controller allows")
       default: return fail(item, f, "is neither a string nor an unsigned integer, which .size needs")
       }
       f.pc = 5
@@ -61,7 +62,7 @@ extension Machine {
       f.pc = 2
       return call(.type, control.controller, item, from: f)
     case .lt, .le, .gt, .ge:
-      guard let constant = program.literal(control.controller), let order = compare(item, constant) else {
+      guard let constant = program.literal(of: try resolved(control.controller)), let order = compare(item, constant) else {
         return fail(item, f, "is not a number that compares with the controller")
       }
       let holds: Bool
@@ -75,7 +76,7 @@ extension Machine {
     case .eq, .ne, .default:
       // `.default` validates as `.ne` (RFC 8610 §3.8.6, Q5).
       let equality = control.op == .eq
-      guard let constant = program.literal(control.controller) else {
+      guard let constant = program.literal(of: try resolved(control.controller)) else {
         // Not one scalar constant: membership, `.eq` as `.and`, `.ne` as the target without the controller.
         f.pc = equality ? 2 : 4
         return call(.type, control.controller, item, from: f)
@@ -114,10 +115,10 @@ extension Machine {
     return call(.type, control.controller, f.i, from: f)
   }
 
-  /// Whether `uint .size controller` holds `value`, that is `value < 256^N` for some N of the controller, which
-  /// lowering has folded to an integer set (design §5.6). N ≥ 8 holds every unsigned integer.
-  private func fitsSize(_ value: UInt64, _ controller: TypeID) -> Bool {
-    guard case .integers(let sizes) = program.resolved(controller), let largest = sizes.ranges.last?.upperBound else { return false }
+  /// Whether `uint .size controller` holds `value`, that is `value < 256^N` for some N of `controller`, the resolved
+  /// controller, which lowering has folded to an integer set (design §5.6). N ≥ 8 holds every unsigned integer.
+  private func fitsSize(_ value: UInt64, _ controller: TypeNode) -> Bool {
+    guard case .integers(let sizes) = controller, let largest = sizes.ranges.last?.upperBound else { return false }
     // 0 is below every power of 256; any other value needs N of at least its length in bytes.
     let bytes = value == 0 ? Int65.min : Int65(Int64((UInt64.bitWidth - value.leadingZeroBitCount + 7) / 8))
     return largest >= bytes

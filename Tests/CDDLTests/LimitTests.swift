@@ -153,6 +153,36 @@ import Testing
     #expect(try steps(6_400) - steps(1) == 100 - 1)
   }
 
+  /// A schema whose controller or literal key is behind `links` `.ref`s.
+  typealias Aliased = @Sendable (inout IRBuilder, _ links: Int) -> TypeID
+
+  static let aliasChains: [(Aliased, CBORValue, Int)] = [
+    /// RFC 8610 §3.8.6: `.lt` reads its controller at each of the 3 elements.
+    ({ b, k in b.array(b.entry(0, -1, b.control(.lt, b.int(), b.alias(b.integer(10), links: k)))) }, [1, 2, 3], 3),
+    /// `.ne` with a constant controller.
+    ({ b, k in b.array(b.entry(0, -1, b.control(.ne, b.int(), b.alias(b.integer(10), links: k)))) }, [1, 2, 3], 3),
+    /// `.eq` with a controller that is no constant, which it then matches as a type through the same `.ref`s.
+    ({ b, k in b.array(b.entry(0, -1, b.control(.eq, b.int(), b.alias(b.range(0, 5), links: k)))) }, [1, 2, 3], 3 + 3 * 2),
+    /// RFC 8610 §3.8.1: `uint .size N`.
+    ({ b, k in b.array(b.entry(0, -1, b.control(.size, b.uint(), b.alias(b.integer(1), links: k)))) }, [1, 2, 3], 3),
+    /// Design §6.4.4: a literal key, looked up once per validation.
+    ({ b, k in b.map(b.entry(1, 1, b.alias(b.text("a"), links: k), b.int())) }, ["a": 1], 1),
+  ]
+
+  /// Design §6.13: following a `.ref` is work, so a controller or a literal key behind a chain of them costs a step
+  /// for each `.ref` each time it is read.
+  @Test(arguments: aliasChains)
+  func aliasChainsArePaidForEachLink(schema: Aliased, value: CBORValue, reads: Int) throws {
+    func steps(_ links: Int) throws -> Int {
+      var build = IRBuilder()
+      let root = schema(&build, links)
+      let run = try build.run(value, root)
+      #expect(run.matched)
+      return run.steps
+    }
+    #expect(try steps(10) - steps(0) == 10 * reads)
+  }
+
   /// `t = bstr .cbor t / int` over byte strings nested `levels` deep around 0, and the bytes that decoding every
   /// level takes.
   static func nestedPayloads(_ levels: Int) -> (IRBuilder, TypeID, CBORValue, Int) {

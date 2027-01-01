@@ -68,7 +68,12 @@ struct Program: Sendable {
   /// The one value of `id` when it is a single literal: how a map looks up literal keys (design §6.4.4), the number
   /// `.lt .le .gt .ge` compare with, and the scalar `.eq .ne .default` compare by value (§6.9).
   func literal(_ id: TypeID) -> ScalarKey? {
-    switch resolved(id) {
+    literal(of: resolved(id))
+  }
+
+  /// ``literal(_:)`` of a node whose `.ref`s are followed already.
+  func literal(of node: TypeNode) -> ScalarKey? {
+    switch node {
     case .integers(let set): set.single.map { .integer($0) }
     case .floats(let set): set.single.map { ScalarKey(binary64: $0.bitPattern) }
     case .text(let string): .text(strings[Int(string)])

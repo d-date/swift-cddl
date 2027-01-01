@@ -199,6 +199,17 @@ struct Machine {
 
   private var memoIsFull: Bool { typeMemo.count + arrayMemo.count >= memoLimit }
 
+  /// ``Program/resolved(_:)``, a step for each `.ref` followed (design §6.13): a chain of aliases is as long as the
+  /// schema makes it. The static checks have rejected cycles of `.ref`s, and the steps would end one.
+  mutating func resolved(_ id: TypeID) throws(CDDLValidationError) -> TypeNode {
+    var node = program.types[Int(id)]
+    while case .ref(let next) = node {
+      try budget.charge(1)
+      node = program.types[Int(next)]
+    }
+    return node
+  }
+
   // MARK: Types
 
   private mutating func stepType(_ f: inout Frame, _ result: Int32) throws(CDDLValidationError) -> Step {
@@ -428,7 +439,7 @@ struct Machine {
     // A keyless entry takes no member (RFC 8610 Appendix C, `grpent`).
     guard let key else { return min == 0 ? .done(1) : fail(map, f, "needs a member for an entry without a key") }
 
-    if let literal = literalKey(key) {
+    if let literal = try literalKey(key) {
       if f.pc == 0 {
         guard let member = try member(withKey: literal, slot), !consumed(member, slot) else {
           return min == 0 ? .done(1) : fail(map, f, "has no member with this key")
@@ -487,9 +498,10 @@ struct Machine {
   }
 
   /// `key` as a literal key (design §6.4.4) when it is a single scalar, looked up once per validation.
-  private mutating func literalKey(_ key: TypeID) -> LiteralKey? {
+  private mutating func literalKey(_ key: TypeID) throws(CDDLValidationError) -> LiteralKey? {
     if let known = literalKeys[key] { return known }
-    let literal = program.literal(key).map { LiteralKey(node: program.resolved(key), key: $0) }
+    let node = try resolved(key)
+    let literal = program.literal(of: node).map { LiteralKey(node: node, key: $0) }
     literalKeys[key] = .some(literal)
     return literal
   }

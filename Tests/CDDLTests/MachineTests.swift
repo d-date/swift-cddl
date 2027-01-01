@@ -62,6 +62,13 @@ struct IRBuilder {
   }
 
   mutating func ref(_ body: TypeID) -> TypeID { type(.ref(body)) }
+
+  /// `node` behind `links` `.ref`s, as a chain of aliases `a0 = a1`, …, `an = node` lowers.
+  mutating func alias(_ node: TypeID, links: Int) -> TypeID {
+    var node = node
+    for _ in 0..<links { node = ref(node) }
+    return node
+  }
   mutating func tag(_ numbers: TagNumbers, _ content: TypeID?) -> TypeID { type(.tag(numbers, content: content)) }
 
   mutating func control(_ op: Control.Operator, _ target: TypeID, _ controller: TypeID) -> TypeID {
