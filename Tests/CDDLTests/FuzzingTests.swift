@@ -42,7 +42,7 @@ import Testing
     // One pair of each fragment, each repeated once.
     let grown = ([0, 0, 0, 1, 0, 2] as [UInt8]).withUnsafeBytes { fuzzExpansion($0) }
     #expect(grown.instance.arrayValue?[0] == 40)
-    #expect(grown.instance.arrayValue?[1].mapValue?.count == 400)
+    #expect(grown.instance.arrayValue?[1].mapValue?.count == 10)
     #expect(grown.schema.contains("g40 = (int)\n"))
   }
 
@@ -50,7 +50,15 @@ import Testing
     // Each fragment repeated 256 times, far past its cap.
     let largest = ([255, 0, 255, 1, 255, 2] as [UInt8]).withUnsafeBytes { fuzzExpansion($0) }
     #expect(largest.instance.arrayValue?[0] == 999)
-    #expect(largest.instance.arrayValue?[1].mapValue?.count == 4000)
+    #expect(largest.instance.arrayValue?[1].mapValue?.count == 150)
     #expect(largest.schema.contains("g1000 = (int)\n"))
+  }
+
+  /// At its caps, mode 5 still gets a verdict, for its instance and for the instance with reversed maps.
+  @Test func largestExpansionMatchesWithinTheSteps() throws {
+    let largest = ([255, 0, 255, 1, 255, 2] as [UInt8]).withUnsafeBytes { fuzzExpansion($0) }
+    let schema = try CDDLSchema(sources: [CDDLSource(name: "fuzz.cddl", text: largest.schema)], options: fuzzSchemaOptions)
+    try schema.validate(largest.instance, options: fuzzValidationOptions)
+    try schema.validate(reversingMaps(largest.instance), options: fuzzValidationOptions)
   }
 }

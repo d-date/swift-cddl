@@ -10,12 +10,12 @@ import CBOR
 
 /// Tighter than the defaults, so that one input stays far inside libFuzzer's timeout.
 ///
-/// Reading a schema takes about 60,000 instructions per node in a debug build with ASan, the fuzz job's build, and each schema is read twice.
-package let fuzzSchemaOptions = CDDLSchemaOptions(maxNodes: 20_000)
+/// Reading a schema takes up to about 120,000 instructions per node in a debug build with ASan, the fuzz job's build, and each schema is read twice.
+package let fuzzSchemaOptions = CDDLSchemaOptions(maxNodes: 10_000)
 /// Tighter than the defaults, so that one input stays far inside libFuzzer's timeout.
 ///
-/// A step takes 20,000 to 60,000 instructions in a debug build with ASan, the fuzz job's build, and modes 1 and 2 validate one input up to five times.
-package let fuzzValidationOptions = CDDLValidationOptions(maxSteps: 25_000, maxDecodedBytes: 1 << 20)
+/// A step takes up to about 75,000 instructions in a debug build with ASan, the fuzz job's build: the most is a literal key looked up in a map of up to 8 members, which compares it with each key in one step. Modes 1 and 2 validate one input up to five times, so with ``fuzzSchemaOptions`` one input costs up to about 6 G instructions.
+package let fuzzValidationOptions = CDDLValidationOptions(maxSteps: 10_000, maxDecodedBytes: 1 << 20)
 
 /// Reads `sources` twice, and traps unless both reads give the same diagnostics or the same root.
 package func fuzzSchema(_ sources: [CDDLSource]) -> CDDLSchema? {
@@ -63,7 +63,7 @@ package func fuzzValidation(_ schema: CDDLSchema, value: CBORValue, rule: String
     guard first == second else { preconditionFailure("Two validations of the same value gave \(first) and \(second)") }
   } else {
     let doubled = validate(value, maxSteps: 2 * steps)
-    guard doubled == first else { preconditionFailure("Twice the steps turned \(first) into \(doubled)") }
+    guard doubled == first else { preconditionFailure("A second validation, with twice the steps, turned \(first) into \(doubled)") }
   }
 
   let reversed = validate(reversingMaps(value), maxSteps: steps)
@@ -150,9 +150,9 @@ package func cddlTextLiteral(_ text: String) -> String {
   return literal + "\""
 }
 
-/// Mode 5 of design §10.5: a small input read as pairs of a repeat count and a fragment, grown into a schema and an instance with up to 1,000 choice alternatives, 4,000 map members and 1,000 nested named groups.
+/// Mode 5 of design §10.5: a small input read as pairs of a repeat count and a fragment, grown into a schema and an instance with up to 1,000 choice alternatives, 150 map members and 1,000 nested named groups.
 ///
-/// The caps keep one input far inside libFuzzer's timeout. In a debug build with ASan, the fuzz job's build, the two reads of the schema cost the most: about 2.5 G instructions at the caps. A map of 4,000 members is already more than ``fuzzValidationOptions`` lets one validation sort.
+/// The caps keep one input far inside libFuzzer's timeout, and a validation of the largest instance within the steps of ``fuzzValidationOptions``, so that every size gets a verdict, and so does its copy with reversed maps. A member takes about 38 steps, and an alternative or a nested group 2. In a debug build with ASan, the fuzz job's build, the two reads of the schema cost the most: about 2.5 G instructions at the caps.
 package func fuzzExpansion(_ input: UnsafeRawBufferPointer) -> (schema: String, instance: CBORValue) {
   var alternatives = 1
   var members = 0
@@ -162,7 +162,7 @@ package func fuzzExpansion(_ input: UnsafeRawBufferPointer) -> (schema: String, 
     let repeats = Int(input[index]) + 1
     switch input[index + 1] % 3 {
     case 0: alternatives = min(alternatives + 40 * repeats, 1_000)
-    case 1: members = min(members + 400 * repeats, 4_000)
+    case 1: members = min(members + 10 * repeats, 150)
     default: depth = min(depth + 40 * repeats, 1_000)
     }
     index += 2
