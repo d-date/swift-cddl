@@ -45,4 +45,12 @@ import Testing
     #expect(grown.instance.arrayValue?[1].mapValue?.count == 400)
     #expect(grown.schema.contains("g40 = (int)\n"))
   }
+
+  @Test func expansionStopsAtItsCaps() {
+    // Each fragment repeated 256 times, far past its cap.
+    let largest = ([255, 0, 255, 1, 255, 2] as [UInt8]).withUnsafeBytes { fuzzExpansion($0) }
+    #expect(largest.instance.arrayValue?[0] == 999)
+    #expect(largest.instance.arrayValue?[1].mapValue?.count == 4000)
+    #expect(largest.schema.contains("g1000 = (int)\n"))
+  }
 }
