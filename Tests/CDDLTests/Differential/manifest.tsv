@@ -10,6 +10,7 @@
 #   REFUSED: validate(cbor:) throws .invalidCBOR (from 0.4 validate(json:) .invalidJSON): not one well-formed, valid item.
 #   CRASH: the tool gave no verdict; for Rust this includes an instance it could not read ("error parsing").
 # expected is the RFC's verdict or the verdict of the DT or design section that the note cites.
+# A SCHEMA row whose schema does not read names the CDDLDiagnostic code in its note: the first word that is one.
 # A row whose expected differs from ruby cites an RFC section or DT number in its note; a row that differs from rust alone
 # has a note. A note starting with "limit:" names the .limitExceeded case that 0.1 throws with the default options
 # instead of expected.
@@ -110,8 +111,8 @@ dt02-grprule3	schemas/dt02-grprule3.cddl		a0	PASS	PASS	PASS	DT-02: an occurrence
 dt03-eofcomment	schemas/dt03-eofcomment.cddl		01	PASS	PASS	PASS	DT-03: a comment may end at the end of input, where RFC 9682 App. A COMMENT needs a CRLF; the file has no final LF
 dt04-hcomment	a = h'00 ; x'		4100	SCHEMA	SCHEMA	PASS	DT-04, DT-03: a comment in h'' may end at the closing quote, where the COMMENT rule that RFC 9682 App. B.2 applies needs a CRLF
 dt05-nosep	a=1 b=2		01	PASS	PASS	PASS	DT-05: rules need no separator (RFC 8610 App. A)
-dt06-bsa	a = "\a"		6161	SCHEMA	SCHEMA	SCHEMA	DT-06: \a is not an escape (RFC 9682 §2.1.1)
-dt06-squote	a = "\'"		6127	SCHEMA	SCHEMA	SCHEMA	DT-06: \' is not an escape in a text string (RFC 9682 §2.1.1)
+dt06-bsa	a = "\a"		6161	SCHEMA	SCHEMA	SCHEMA	DT-06: \a is not an escape, so syntax (RFC 9682 §2.1.1)
+dt06-squote	a = "\'"		6127	SCHEMA	SCHEMA	SCHEMA	DT-06: \' is not an escape in a text string, so syntax (RFC 9682 §2.1.1)
 dt08-nibspace	a = h'4 1'		4141	PASS	CRASH	PASS	DT-08: spaces between nibbles are ignored (RFC 9682 App. B.2)
 dt08-oddhex	a = h'0'		4100	PASS	SCHEMA	SCHEMA	DT-08: an odd number of hex digits is syntax (RFC 8610 §3.1)
 dt09-b64nopad	a = b64'AQ'		4101	PASS	SCHEMA	PASS	DT-09: b64'' padding is optional (RFC 9741 §2.1)
@@ -131,7 +132,7 @@ dt14-nm	a = [3*2 int]		820101	FAIL	FAIL	FAIL	DT-14: n > m matches nothing (RFC 8
 dt14-nm0	a = [3*2 int]		80	FAIL	FAIL	FAIL	DT-14: n > m matches nothing (RFC 8610 §3.2)
 dt15-prelext	schemas/dt15-prelext.cddl		6178	SCHEMA	PASS	SCHEMA	DT-15: prelude names cannot be plugged, duplicateRule (RFC 8610 App. D)
 dt15-prelude	schemas/dt15-prelude.cddl		6178	SCHEMA	PASS	SCHEMA	DT-15: prelude names cannot be redefined, duplicateRule (RFC 8610 App. D)
-dt15-redef	schemas/dt15-redef.cddl		01	SCHEMA	SCHEMA	SCHEMA	DT-15: redefinition with another expression (RFC 8610 App. C)
+dt15-redef	schemas/dt15-redef.cddl		01	SCHEMA	SCHEMA	SCHEMA	DT-15: redefinition with another expression is duplicateRule (RFC 8610 App. C)
 dt15-redefsame	schemas/dt15-redefsame.cddl		01	PASS	SCHEMA	PASS	DT-15: the same expression again is fine (RFC 8610 App. C)
 dt15-redefws	schemas/dt15-redefws.cddl		01	PASS	SCHEMA	PASS	DT-15: structural equality ignores spacing and comments (RFC 8610 App. C)
 dt15-undef	a = b		01	SCHEMA	FAIL	SCHEMA	DT-15: undefinedName (RFC 8610 §3.9)
@@ -141,7 +142,7 @@ dt26-emptytsock	a = $t		01	FAIL	FAIL	FAIL	RFC 8610 §3.9: an undefined $ socket 
 dt26-eqafterplug	schemas/dt26-eqafterplug.cddl		01	SCHEMA	PASS	SCHEMA	DT-26: = after a plug is duplicateRule (RFC 8610 App. C assignt)
 dt26-grpplug	schemas/dt26-grpplug.cddl		a26178016179617a	PASS	FAIL	PASS	DT-26: //= plugs add alternatives (RFC 8610 §3.9)
 dt26-plugonempty	schemas/dt26-plugonempty.cddl		6178	PASS	PASS	PASS	DT-26: /= may be the first definition (RFC 8610 §2.2.2)
-dt26-slashongroup	schemas/dt26-slashongroup.cddl		a1617801	SCHEMA	SCHEMA	SCHEMA	DT-26: /= on a group rule is kindMismatch (RFC 8610 App. C assignt)
+dt26-slashongroup	schemas/dt26-slashongroup.cddl		a1617801	SCHEMA	FAIL	SCHEMA	DT-26: /= on a group rule is kindMismatch (RFC 8610 App. C assignt)
 dt26-genplug	schemas/dt26-genplug.cddl		8101	SCHEMA	PASS	SCHEMA	DT-26: a plug on a generic rule is unsupported (§5.4)
 dt49-genroot	schemas/dt49-genroot.cddl		8101	PASS	PASS	PASS	DT-49: the root is the first non-generic rule (RFC 8610 §2.2.4)
 dt49-grouproot	schemas/dt49-grouproot.cddl		a1617801	FAIL	PASS	SCHEMA	DT-49: the first rule is a group, so root == nil and validate throws .noRoot (RFC 8610 §2.2.4)
@@ -156,12 +157,12 @@ eq-intfloat	a = int .eq 1.0		01	PASS	FAIL	PASS	DT-36: top-level numbers compare 
 f16-nan	a = float16		fb7ff8000000000000	PASS	PASS	PASS	DT-29: the NaN payload fits binary16 (RFC 8949 §5.6.1, RFC 8610 §3.3)
 f16-sub	a = float16		f90001	PASS	PASS	PASS	DT-29: subnormals are exact (RFC 8610 §3.3)
 float-lit-wide	a = 1.5		fb3ff8000000000000	PASS	PASS	PASS	RFC 8610 §2.2.3: values, not encodings
-gen-arity	schemas/gen-arity.cddl		8101	SCHEMA	PASS	SCHEMA	DT-25: wrong number of generic arguments (RFC 8610 §3.10)
+gen-arity	schemas/gen-arity.cddl		8101	SCHEMA	PASS	SCHEMA	DT-25: a wrong number of generic arguments is genericArguments (RFC 8610 §3.10)
 gen-group	schemas/gen-group.cddl		820102	PASS	PASS	PASS	RFC 8610 §3.10: generics name groups too
 gen-grouparg	schemas/gen-grouparg.cddl		a1617801	PASS	FAIL	PASS	DT-25: a group passed by name is a generic argument (RFC 8610 §3.10)
-gen-noarg	schemas/gen-noarg.cddl		8101	SCHEMA	FAIL	SCHEMA	DT-25: a generic rule used without arguments (RFC 8610 §3.10)
-gen-rec	schemas/gen-rec.cddl		80	CRASH	PASS	SCHEMA	DT-25: every stage makes a new instance until maxNodes stops the load (RFC 8610 §3.10)
-gen-scope	schemas/gen-scope.cddl		82617801	SCHEMA	FAIL	SCHEMA	DT-25: static scope, so T is undefined inside h (RFC 8610 §3.10)
+gen-noarg	schemas/gen-noarg.cddl		8101	SCHEMA	FAIL	SCHEMA	DT-25: a generic rule used without arguments is genericArguments (RFC 8610 §3.10)
+gen-rec	schemas/gen-rec.cddl		80	CRASH	PASS	SCHEMA	DT-25: every stage makes a new instance until maxNodes stops the load with limitExceeded (RFC 8610 §3.10)
+gen-scope	schemas/gen-scope.cddl		82617801	SCHEMA	FAIL	SCHEMA	DT-25: static scope, so T is an undefinedName inside h (RFC 8610 §3.10)
 gen-shadow	schemas/gen-shadow.cddl		816178	PASS	PASS	PASS	DT-25: a parameter shadows the prelude name (RFC 8610 §3.10)
 grp-empty-choice	a = [(int // )]		80	FAIL	PASS	PASS	RFC 8610 App. B: grpchoice = *(grpent optcom) may be empty
 grp-occ-mult	schemas/grp-occ-mult.cddl		84016161026162	PASS	PASS	PASS	
@@ -235,7 +236,7 @@ tag-range	a = #6.<2..3>(bstr)		c34101	PASS	PASS	PASS	RFC 9682 §3.2: #6.<2..3>
 tag2-lead	a = #6.2(bstr .size 2)		c2420005	FAIL	PASS	PASS	RFC 8610 §3.6: the tag content is the bstr h'0005'; leading zeros are kept (RFC 8949 §3.4.3)
 text-bytes	a = 'a'		6161	FAIL	PASS	FAIL	RFC 8610 §2.2.1: a byte string literal is not a text string
 uint-biguint	a = biguint		05	PASS	FAIL	FAIL	RFC 8610 App. D: biguint is tag 2 (DT-12)
-undef-unused	schemas/undef-unused.cddl		01	PASS	PASS	SCHEMA	DT-15: undefined names are errors even in unreachable rules (RFC 8610 §3.9)
+undef-unused	schemas/undef-unused.cddl		01	PASS	PASS	SCHEMA	DT-15: undefined names are undefinedName even in unreachable rules (RFC 8610 §3.9)
 unwrap-alias	schemas/unwrap-alias.cddl		8101	PASS	PASS	PASS	DT-27: ~ follows aliases (RFC 8610 §3.7)
 unwrap-int	a = [~int]		8101	SCHEMA	FAIL	SCHEMA	DT-27: ~ on a non-container is kindMismatch (RFC 8610 §3.7)
 unwrap-tag	a = [~time]		8101	PASS	PASS	PASS	DT-27: ~time is its content type (RFC 8610 §3.7)
@@ -245,7 +246,7 @@ zw-plus-map	a = {+ (? x: int)}		a0	FAIL	PASS	PASS	RFC 8610 App. C: a zero-width 
 and-ctl	x = uint .and (0..10)		0b	FAIL	FAIL	FAIL	RFC 8610 §3.8.5
 badutf8	u = tstr		62c328	PASS	CRASH	REFUSED	RFC 8949 §5.3.1: a text string that is not valid UTF-8 is not valid CBOR, so validate(cbor:) throws .invalidCBOR
 bits	schemas/bits.cddl		04	FAIL	FAIL	FAIL	RFC 8610 §3.8.2: bit 2 is not in flags
-bstr-sq	t = 'a\\'b'		44615c2762	SCHEMA	SCHEMA	SCHEMA	RFC 9682 §2.1.1: 'a\\' ends the string, then b' never closes
+bstr-sq	t = 'a\\'b'		44615c2762	SCHEMA	SCHEMA	SCHEMA	RFC 9682 §2.1.1: 'a\\' ends the string, then b' never closes, so syntax
 cbor-arr	b = bstr .cbor [int]		428101	SCHEMA	PASS	PASS	RFC 9682 App. A: type2 includes [ group ], so it can be a controller (RFC 8610 §3.8.4)
 cbor-arr2	b = bstr .cbor ([int])		428101	PASS	PASS	PASS	RFC 8610 §3.8.4
 cbor-ctl	b = bstr .cbor int		4101	PASS	PASS	PASS	
@@ -282,7 +283,7 @@ mapchoice-small2	m = { * (tstr => int) }		a2616b01616a02	PASS	PASS	PASS
 ne	x = tstr .ne "a"		6161	FAIL	FAIL	FAIL	RFC 8610 §3.8.6
 nested-rec	t = [* t]		81818180	PASS	PASS	PASS	
 occ-range	a = [2*3 int]		8401020304	FAIL	FAIL	FAIL	RFC 8610 §3.2
-oid	x = bstr .oid		412a	SCHEMA	SCHEMA	SCHEMA	RFC 8610 App. B: a control needs a controller; .oid is unknownControl anyway (DT-16, Q9)
+oid	x = bstr .oid		412a	SCHEMA	SCHEMA	SCHEMA	RFC 8610 App. B: a control needs a controller, so syntax; .oid would be unknownControl anyway (DT-16, Q9)
 overlong-int	u = 1		1801	PASS	PASS	PASS	RFC 8610 App. C: a value matches any encoding of it
 pegarr	a = [* int, int]		820102	FAIL	FAIL	FAIL	RFC 8610 App. A: *a a never can match
 pegchoice	a = [(int // int, int), tstr]		8301026173	FAIL	FAIL	FAIL	RFC 8610 App. A: prioritized choice locks in
@@ -315,10 +316,10 @@ within	x = (0..10) .within uint		05	PASS	PASS	PASS	DT-35 (RFC 8610 §3.8.5)
 zero-width	a = [* ()]		80	PASS	PASS	PASS	
 dt07-hex-escape	a = h'\u{34}1'		4141	PASS	SCHEMA	PASS	DT-07: escapes are processed before the hex decoding (RFC 9682 App. B.2)
 dt07-b64-escape	a = b64'\u{41}Q'		4101	PASS	SCHEMA	PASS	DT-07: escapes are processed before the base64 decoding (RFC 9682 App. B.2)
-dt10-htab	schemas/dt10-htab.cddl		01	SCHEMA	PASS	SCHEMA	DT-10: HTAB is not whitespace (RFC 9682 App. A S)
-dt10-lone-cr	schemas/dt10-lone-cr.cddl		01	SCHEMA	PASS	SCHEMA	DT-10: a lone CR is not a line end (RFC 9682 App. A CRLF)
-dt10-del	a = "x"		62787f	SCHEMA	PASS	SCHEMA	DT-10: DEL is not an SCHAR (RFC 9682 §2.1.2)
-dt10-c1	a = "x"		6378c285	SCHEMA	PASS	SCHEMA	DT-10: C1 controls are not NONASCII (RFC 9682 §2.1.2)
+dt10-htab	schemas/dt10-htab.cddl		01	SCHEMA	PASS	SCHEMA	DT-10: HTAB is not whitespace, so syntax (RFC 9682 App. A S)
+dt10-lone-cr	schemas/dt10-lone-cr.cddl		01	SCHEMA	PASS	SCHEMA	DT-10: a lone CR is not a line end, so syntax (RFC 9682 App. A CRLF)
+dt10-del	a = "x"		62787f	SCHEMA	PASS	SCHEMA	DT-10: DEL is not an SCHAR, so syntax (RFC 9682 §2.1.2)
+dt10-c1	a = "x"		6378c285	SCHEMA	PASS	SCHEMA	DT-10: C1 controls are not NONASCII, so syntax (RFC 9682 §2.1.2)
 dt10-lone-surrogate	a = "\uD800"		6161	SCHEMA	FAIL	SCHEMA	DT-10: a lone surrogate escape is syntax (RFC 9682 App. A hexchar)
 dt10-bom	﻿a = int		01	SCHEMA	SCHEMA	SCHEMA	DT-10: a leading BOM is syntax (RFC 9682 App. A)
 dt10-crlf-lines	schemas/dt10-crlf-lines.cddl		01	PASS	PASS	PASS	DT-10: CRLF ends a line (RFC 9682 App. A CRLF)
@@ -411,7 +412,7 @@ rfc8610-2.2.2.1-numeric-out	schemas/rfc8610-2.2.2.1-byte.cddl	numeric-range	f949
 rfc8610-2.2.2.1-int-range-float	schemas/rfc8610-2.2.2.1-byte.cddl	int-range	f94500	FAIL	FAIL	FAIL	RFC 8610 §2.2.2.1: only integers match
 rfc8610-2.2.2.1-bad-range1	BAD-range1 = 0..10.0 ; NOT DEFINED		05	SCHEMA	FAIL	SCHEMA	DT-50: mixed bounds are unsupported (RFC 8610 §2.2.2.1 'NOT DEFINED')
 rfc8610-2.2.2.1-bad-range2	BAD-range2 = 0.0..10 ; NOT DEFINED		f94500	SCHEMA	FAIL	SCHEMA	DT-50: mixed bounds are unsupported (RFC 8610 §2.2.2.1 'NOT DEFINED')
-rfc8610-2.2.2.1-min..max	a = min..max		01	SCHEMA	FAIL	SCHEMA	DT-13: min..max is one undefined name (RFC 8610 §2.2.2.1)
+rfc8610-2.2.2.1-min..max	a = min..max		01	SCHEMA	FAIL	SCHEMA	DT-13: min..max is one name, and an undefinedName (RFC 8610 §2.2.2.1)
 rfc8610-2.2.2.1-min-..-max	schemas/rfc8610-2.2.2.1-min-..-max.cddl		02	PASS	PASS	PASS	DT-13: spacing makes it a range (RFC 8610 §2.2.2.1)
 rfc8610-2.2.2.2-white	schemas/rfc8610-2.2.2.2-white.cddl		07	PASS	PASS	PASS	RFC 8610 §2.2.2.2
 rfc8610-2.2.2.2-orange	schemas/rfc8610-2.2.2.2-white.cddl		08	FAIL	FAIL	FAIL	RFC 8610 §2.2.2.2
