@@ -35,9 +35,14 @@ func runValidation(
   rule: String?,
   options: CDDLValidationOptions
 ) throws(CDDLValidationError) -> CDDLMatch {
-  // TODO(0.1): resolve the rule and run the machine of design §6.5. No schema reads before then.
-  guard let rule = rule ?? schema.program.root else { throw .noRoot }
-  throw .unknownRule(rule)
+  let program = schema.program
+  guard let rule = rule ?? program.root else { throw .noRoot }
+  guard let node = program.typeRules[rule], !program.groupRules.contains(rule), !program.genericRules.contains(rule) else {
+    throw .unknownRule(rule)
+  }
+  var machine = Machine(program: program, options: options)
+  guard try machine.matches(value, node) else { throw .mismatch(machine.mismatch(rule: rule)) }
+  return CDDLMatch(rule: rule)
 }
 
 /// The checks that `validate(cbor:)` makes before matching, then the one data item in `bytes`.
