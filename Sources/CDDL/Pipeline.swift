@@ -21,10 +21,7 @@ final class SchemaStorage: Sendable {
 /// Reads `sources` as one specification, with the prelude after the last: lexer, parser, resolver, lowering and
 /// static checks (design §5).
 func compileSchema(_ sources: [CDDLSource], options: CDDLSchemaOptions) throws(CDDLSchemaError) -> SchemaStorage {
-  // TODO(0.1): run the pipeline of design §5. Until it exists, every schema fails to read.
-  let span = sources.first.map { CDDLSpan(source: $0.name, utf8Offsets: 0..<0, line: 1, column: 1) }
-  let diagnostic = CDDLDiagnostic(code: .unsupported, message: "The schema engine is not built yet", span: span)
-  throw CDDLSchemaError(diagnostics: [diagnostic])
+  SchemaStorage(program: try Program(compiling: try AST(parsing: sources), maxNodes: options.nodeLimit))
 }
 
 /// Matches `value` against the type rule `rule`, or the schema's root when `rule` is `nil` (design §6), within
