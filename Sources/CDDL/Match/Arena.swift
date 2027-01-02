@@ -41,11 +41,17 @@ struct Budget: Sendable {
   /// decoding of `.raw` items and of `.cbor` payloads. Nesting beyond ``depth`` throws ``CDDLLimit/depth``, and too
   /// few bytes left ``CDDLLimit/decodedBytes``; whether any other failure is an error or a mismatch is the caller's
   /// call.
-  mutating func decode(_ bytes: Data) throws(CDDLValidationError) -> Result<CBORValue, CBORError> {
+  ///
+  /// With `asSequence`, the bytes of a `.cborseq` payload: wrapped in `0x9f … 0xff` and decoded one level deeper
+  /// (RFC 8610 §3.8.4, design §9), so that they decode to the array of their items, each as deep as a `.cbor`
+  /// payload may be. Only `bytes.count` is spent.
+  mutating func decode(_ bytes: Data, asSequence: Bool = false) throws(CDDLValidationError) -> Result<CBORValue, CBORError> {
     guard bytes.count <= Int(decodedBytes) else { throw .limitExceeded(.decodedBytes) }
     decodedBytes -= Int32(bytes.count)
+    let input = asSequence ? Data([0x9F]) + bytes + Data([0xFF]) : bytes
+    let maxDepth = Int(depth) + (asSequence ? 1 : 0)
     do throws(CBORError) {
-      return .success(try CBORValue(decoding: bytes, options: CBORDecodingOptions(maxDepth: Int(depth))))
+      return .success(try CBORValue(decoding: input, options: CBORDecodingOptions(maxDepth: maxDepth)))
     } catch .nestingTooDeep {
       throw .limitExceeded(.depth)
     } catch {

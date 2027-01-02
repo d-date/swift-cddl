@@ -8,22 +8,27 @@ import Foundation
 ///
 /// Members are always picked in RFC 8949 §4.2.1 key order, whatever ``Program/keyOrderNeeded`` says. The flag only
 /// lets the machine keep wire order where the order cannot change the verdict (§6.4.3); comparing the machine, with
-/// the flag as the static checks (§5.8) set it, with this matcher is what checks that claim.
+/// the flag as the static checks (§5.8) set it, with this matcher is what checks that claim. With
+/// `followingKeyOrderFlag`, as design §6.3 writes it, a map group picks in key order only where the flag is set, so
+/// that a machine run on a program whose flags are set by hand has an oracle too.
 ///
 /// Steps are unlimited by default: the reference answers with a verdict or the error a payload raises
 /// (`.limitExceeded(.depth)` or `.limitExceeded(.decodedBytes)`), never `.limitExceeded(.steps)` in practice.
 struct ReferenceMatcher {
   /// What a group makes of a map (design §6.2): a cut failure passes through sequences and occurrences, and only
   /// `//` absorbs it.
-  enum MapResult: Hashable, Sendable {
-    case ok
-    case fail
-    case cutFail
+  /// The raw values are those of ``Machine/mapResult(_:_:)``.
+  enum MapResult: Int32, Sendable {
+    case fail = 0
+    case ok = 1
+    case cutFail = 2
   }
 
   let ir: Program
   var arena = Arena()
   var budget: Budget
+  /// Whether a map group picks in wire order where ``Program/keyOrderNeeded`` is not set.
+  let followingKeyOrderFlag: Bool
   /// `.cbor` and `.cborseq` payloads by the item they come from, each decoded once (design §6.1); `nil` where the
   /// bytes are not one valid data item.
   private var payloads: [Payload: ItemID?] = [:]
@@ -33,9 +38,14 @@ struct ReferenceMatcher {
     let sequence: Bool
   }
 
-  init(_ ir: Program, options: CDDLValidationOptions = CDDLValidationOptions(maxSteps: .max)) {
+  init(
+    _ ir: Program,
+    options: CDDLValidationOptions = CDDLValidationOptions(maxSteps: .max),
+    followingKeyOrderFlag: Bool = false
+  ) {
     self.ir = ir
     budget = Budget(options)
+    self.followingKeyOrderFlag = followingKeyOrderFlag
   }
 
   /// Whether `value` matches type `root` of `program`.
@@ -46,8 +56,17 @@ struct ReferenceMatcher {
     options: CDDLValidationOptions = CDDLValidationOptions(maxSteps: .max)
   ) throws(CDDLValidationError) -> Bool {
     var matcher = ReferenceMatcher(program, options: options)
-    let item = try matcher.arena.append(value, parent: -1, budget: &matcher.budget)
-    return try matcher.matches(root, item)
+    return try matcher.matches(root, matcher.item(value))
+  }
+
+  /// Flattens `value` to match it.
+  mutating func item(_ value: CBORValue) throws(CDDLValidationError) -> ItemID {
+    try arena.append(value, parent: -1, budget: &budget)
+  }
+
+  /// A match of the map `map` against the map group `group`.
+  func mapState(_ map: ItemID, _ group: GroupID) -> MapState {
+    MapState(arena, map: map, keyOrder: !followingKeyOrderFlag || ir.keyOrderNeeded[Int(group)])
   }
 
   /// RFC 8610 Appendix C, `type` through `type2`.
@@ -67,7 +86,7 @@ struct ReferenceMatcher {
       return try arrayEnd(g, x, 0) == count  // every element consumed
     case .map(let g):
       guard arena.memberCount(x) != nil else { return false }
-      var m = MapState(arena, map: x)
+      var m = mapState(x, g)
       return try mapMatch(g, &m) == .ok && m.unconsumedCount == 0  // nothing left unpicked (§3.5.3)
     case .tag(let numbers, let content):
       guard let (number, inner) = arena.tag(x), try tagNumber(numbers, number, x) else { return false }
@@ -313,34 +332,38 @@ struct ReferenceMatcher {
     default: return nil
     }
   }
-}
 
-/// A map being matched (design §6.3): its members in RFC 8949 §4.2.1 key order, which of them are consumed, and
-/// the trail of picks, whose length is a mark to undo to.
-struct MapState {
-  let members: [(key: ItemID, value: ItemID)]
-  private(set) var consumed: [Bool]
-  private(set) var trail: [Int] = []
+  /// A map being matched (design §6.3): its members in RFC 8949 §4.2.1 key order, or in wire order without
+  /// `keyOrder`, which of them are consumed, and the trail of picks, whose length is a mark to undo to.
+  struct MapState {
+    let members: [(key: ItemID, value: ItemID)]
+    private(set) var consumed: [Bool]
+    private(set) var trail: [Int] = []
 
-  init(_ arena: Arena, map: ItemID) {
-    let wire = (0..<arena.memberCount(map)!).map { arena.member(map, $0) }
-    // Keys are unique (RFC 8949 §5.6), so the order is total.
-    // ponytail: a key holding a `.raw` item that is not deterministic traps here; encode through the arena if a
-    // test ever needs one.
-    let keys = wire.map { try! Array(arena.value[Int($0.key)].deterministicEncoding()) }
-    members = wire.indices.sorted { keys[$0].lexicographicallyPrecedes(keys[$1]) }.map { wire[$0] }
-    consumed = Array(repeating: false, count: members.count)
-  }
+    init(_ arena: Arena, map: ItemID, keyOrder: Bool = true) {
+      let wire = (0..<arena.memberCount(map)!).map { arena.member(map, $0) }
+      if keyOrder {
+        // Keys are unique (RFC 8949 §5.6), so the order is total.
+        // ponytail: a key holding a `.raw` item that is not deterministic traps here; encode through the arena if a
+        // test ever needs one.
+        let keys = wire.map { try! Array(arena.value[Int($0.key)].deterministicEncoding()) }
+        members = wire.indices.sorted { keys[$0].lexicographicallyPrecedes(keys[$1]) }.map { wire[$0] }
+      } else {
+        members = wire
+      }
+      consumed = Array(repeating: false, count: members.count)
+    }
 
-  var mark: Int { trail.count }
-  var unconsumedCount: Int { members.count - trail.count }
+    var mark: Int { trail.count }
+    var unconsumedCount: Int { members.count - trail.count }
 
-  mutating func consume(_ position: Int) {
-    consumed[position] = true
-    trail.append(position)
-  }
+    mutating func consume(_ position: Int) {
+      consumed[position] = true
+      trail.append(position)
+    }
 
-  mutating func undo(to mark: Int) {
-    while trail.count > mark { consumed[trail.removeLast()] = false }
+    mutating func undo(to mark: Int) {
+      while trail.count > mark { consumed[trail.removeLast()] = false }
+    }
   }
 }

@@ -21,6 +21,7 @@ struct SplitMix64: RandomNumberGenerator {
 
   /// A number in `0..<n`.
   mutating func below(_ n: Int) -> Int { Int.random(in: 0..<n, using: &self) }
+  mutating func coin() -> Bool { next() & 1 == 0 }
 }
 
 /// The small programs and instances of design §10.2. A program has at most 12 nodes, counting groups and the
